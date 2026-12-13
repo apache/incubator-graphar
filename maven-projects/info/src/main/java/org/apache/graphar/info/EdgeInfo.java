@@ -179,44 +179,32 @@ public class EdgeInfo {
             return this;
         }
 
+        /** @return an independent snapshot of the current edge metadata */
         public EdgeInfo build() {
-            if (adjacentLists == null) {
-                adjacentLists = new HashMap<>();
-            }
-
+            Map<AdjListType, AdjacentList> layouts = new HashMap<>();
+            if (adjacentLists != null) layouts.putAll(adjacentLists);
             if (adjacentListsAsListTemp != null) {
-                adjacentLists.putAll(
+                layouts.putAll(
                         adjacentListsAsListTemp.stream()
                                 .collect(
                                         Collectors.toUnmodifiableMap(
                                                 AdjacentList::getType, Function.identity())));
             }
 
-            if (propertyGroups == null && propertyGroupsAsListTemp != null) {
-                propertyGroups = new PropertyGroups(propertyGroupsAsListTemp);
-            } else if (propertyGroupsAsListTemp != null) {
-                propertyGroups =
-                        propertyGroupsAsListTemp.stream()
-                                .map(propertyGroups::addPropertyGroupAsNew)
-                                .filter(Optional::isPresent)
-                                .map(Optional::get)
-                                .reduce((first, second) -> second)
-                                .orElse(new PropertyGroups(new ArrayList<>()));
+            EdgeTriplet triplet = edgeTriplet;
+            if (triplet == null && srcType != null && edgeType != null && dstType != null) {
+                triplet = new EdgeTriplet(srcType, edgeType, dstType);
             }
 
-            if (edgeTriplet == null && srcType != null && edgeType != null && dstType != null) {
-                edgeTriplet = new EdgeTriplet(srcType, edgeType, dstType);
-            }
-
-            if (edgeTriplet == null) {
+            if (triplet == null) {
                 throw new IllegalArgumentException("Edge triplet is null");
             }
 
-            if (propertyGroups == null) {
+            if (propertyGroups == null && propertyGroupsAsListTemp == null) {
                 throw new IllegalArgumentException("PropertyGroups is empty");
             }
 
-            if (adjacentLists.isEmpty()) {
+            if (layouts.isEmpty()) {
                 throw new IllegalArgumentException("AdjacentLists is empty");
             }
 
@@ -232,24 +220,20 @@ public class EdgeInfo {
                                 + prefix);
             }
 
-            if (baseUri == null) {
-                baseUri = URI.create(prefix);
-            }
-
-            return new EdgeInfo(this);
+            List<PropertyGroup> groups = new ArrayList<>();
+            if (propertyGroups != null) groups.addAll(propertyGroups.getPropertyGroupList());
+            if (propertyGroupsAsListTemp != null) groups.addAll(propertyGroupsAsListTemp);
+            return new EdgeInfo(
+                    triplet,
+                    chunkSize,
+                    srcChunkSize,
+                    dstChunkSize,
+                    directed,
+                    baseUri == null ? URI.create(prefix) : baseUri,
+                    version,
+                    Map.copyOf(layouts),
+                    new PropertyGroups(groups));
         }
-    }
-
-    private EdgeInfo(EdgeInfoBuilder builder) {
-        this.edgeTriplet = builder.edgeTriplet;
-        this.chunkSize = builder.chunkSize;
-        this.srcChunkSize = builder.srcChunkSize;
-        this.dstChunkSize = builder.dstChunkSize;
-        this.directed = builder.directed;
-        this.baseUri = builder.baseUri;
-        this.adjacentLists = builder.adjacentLists;
-        this.propertyGroups = builder.propertyGroups;
-        this.version = builder.version;
     }
 
     public EdgeInfo(
