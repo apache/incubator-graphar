@@ -131,14 +131,22 @@ public class EdgeInfoTest {
     }
 
     @Test
-    public void emptyPropertyGroupsEdgeBuilderTest() {
-        EdgeInfo.EdgeInfoBuilder edgeInfoBuilder =
+    public void omittedPropertyGroupsMatchExplicitEmptyGroups() {
+        EdgeInfo.EdgeInfoBuilder builder =
                 createBaseEdgeInfoBuilder()
                         .dstType("person")
-                        .adjacentLists(List.of(TestUtil.orderedBySource, TestUtil.orderedByDest));
-        IllegalArgumentException illegalArgumentException =
-                Assert.assertThrows(IllegalArgumentException.class, edgeInfoBuilder::build);
-        Assert.assertEquals("PropertyGroups is empty", illegalArgumentException.getMessage());
+                        .addAdjacentList(TestUtil.orderedBySource);
+
+        EdgeInfo omitted = builder.build();
+        EdgeInfo explicit = builder.addPropertyGroups(List.of()).build();
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
+        Assert.assertEquals(0, omitted.getPropertyGroupNum());
+        Assert.assertTrue(omitted.isValidated());
+        Assert.assertEquals(explicit.dump(), omitted.dump());
+
+        EdgeInfo withProperties = builder.addPropertyGroup(TestUtil.pg1).build();
+        Assert.assertEquals(List.of(TestUtil.pg1), withProperties.getPropertyGroups());
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
     }
 
     @Test
@@ -202,6 +210,18 @@ public class EdgeInfoTest {
     }
 
     @Test
+    public void duplicateAdditionKeepsExistingGroups() {
+        EdgeInfo edge =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .propertyGroups(new PropertyGroups(List.of(TestUtil.pg1)))
+                        .addPropertyGroup(TestUtil.pg1)
+                        .build();
+        Assert.assertEquals(List.of(TestUtil.pg1), edge.getPropertyGroups());
+    }
+
+    @Test
     public void builderKeepsPreviousLayoutsIndependent() {
         EdgeInfo.EdgeInfoBuilder builder =
                 createBaseEdgeInfoBuilder()
@@ -235,7 +255,10 @@ public class EdgeInfoTest {
                         .addAdjacentList(TestUtil.orderedBySource)
                         .addPropertyGroup(TestUtil.pg1);
         EdgeInfo first = builder.build();
-        Assert.assertEquals("city", builder.dstType("city").build().getDstType());
+        EdgeInfo second = builder.edgeType("works_at").dstType("company").build();
+        Assert.assertEquals("works_at", second.getEdgeType());
+        Assert.assertEquals("company", second.getDstType());
+        Assert.assertEquals("knows", first.getEdgeType());
         Assert.assertEquals("person", first.getDstType());
     }
 

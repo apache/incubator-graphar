@@ -179,10 +179,30 @@ public class EdgeInfo {
             return this;
         }
 
-        /** @return an independent snapshot of the current edge metadata */
+        private PropertyGroups buildPropertyGroups() {
+            if (propertyGroupsAsListTemp == null) {
+                return propertyGroups == null ? new PropertyGroups(List.of()) : propertyGroups;
+            }
+            if (propertyGroups == null) {
+                return new PropertyGroups(propertyGroupsAsListTemp);
+            }
+
+            PropertyGroups result = propertyGroups;
+            for (PropertyGroup group : propertyGroupsAsListTemp) {
+                result = result.addPropertyGroupAsNew(group).orElse(result);
+            }
+            return result;
+        }
+
+        /**
+         * Builds a new EdgeInfo from the current configuration. Property groups are optional. This
+         * builder can be reused. Later changes do not affect previously built instances.
+         */
         public EdgeInfo build() {
             Map<AdjListType, AdjacentList> layouts = new HashMap<>();
-            if (adjacentLists != null) layouts.putAll(adjacentLists);
+            if (adjacentLists != null) {
+                layouts.putAll(adjacentLists);
+            }
             if (adjacentListsAsListTemp != null) {
                 layouts.putAll(
                         adjacentListsAsListTemp.stream()
@@ -198,10 +218,6 @@ public class EdgeInfo {
 
             if (triplet == null) {
                 throw new IllegalArgumentException("Edge triplet is null");
-            }
-
-            if (propertyGroups == null && propertyGroupsAsListTemp == null) {
-                throw new IllegalArgumentException("PropertyGroups is empty");
             }
 
             if (layouts.isEmpty()) {
@@ -220,9 +236,6 @@ public class EdgeInfo {
                                 + prefix);
             }
 
-            List<PropertyGroup> groups = new ArrayList<>();
-            if (propertyGroups != null) groups.addAll(propertyGroups.getPropertyGroupList());
-            if (propertyGroupsAsListTemp != null) groups.addAll(propertyGroupsAsListTemp);
             return new EdgeInfo(
                     triplet,
                     chunkSize,
@@ -232,7 +245,7 @@ public class EdgeInfo {
                     baseUri == null ? URI.create(prefix) : baseUri,
                     version,
                     Map.copyOf(layouts),
-                    new PropertyGroups(groups));
+                    buildPropertyGroups());
         }
     }
 
