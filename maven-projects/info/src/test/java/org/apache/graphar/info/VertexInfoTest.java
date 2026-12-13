@@ -123,6 +123,32 @@ public class VertexInfoTest {
     }
 
     @Test
+    public void resolveChunkPathsWithOrWithoutTrailingSlashes() {
+        for (String vertexPrefix : List.of("vertex/person", "vertex/person/")) {
+            for (String groupPrefix : List.of("name", "name/")) {
+                PropertyGroup group =
+                        new PropertyGroup(
+                                List.of(new Property("name", DataType.STRING, false, true)),
+                                FileType.PARQUET,
+                                groupPrefix);
+                VertexInfo vertex =
+                        new VertexInfo("person", 100, List.of(group), vertexPrefix, "gar/v1");
+                Assert.assertEquals(
+                        URI.create("vertex/person/name/chunk1"),
+                        vertex.getPropertyGroupChunkUri(group, 1));
+                Assert.assertEquals(
+                        URI.create("vertex/person/vertex_count"), vertex.getVerticesNumFileUri());
+            }
+        }
+    }
+
+    @Test
+    public void emptyPrefixKeepsCountPathRelative() {
+        VertexInfo vertex = new VertexInfo("person", 100, List.of(), "", "gar/v1");
+        Assert.assertEquals(URI.create("vertex_count"), vertex.getVerticesNumFileUri());
+    }
+
+    @Test
     public void testBuildWithPrefix() {
         VertexInfo vertexInfo =
                 new VertexInfo(
