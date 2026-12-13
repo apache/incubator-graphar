@@ -335,4 +335,16 @@ public class PropertyGroupTest {
                 new PropertyGroup(Arrays.asList(listProperty), FileType.CSV, "test/");
         Assert.assertFalse(csvWithListGroup.isValidated());
     }
+
+    @Test
+    public void appendingPropertyPreservesDeclaredColumnOrder() {
+        for (List<Property> original :
+                List.of(List.of(idProperty, nameProperty), List.of(nameProperty, idProperty))) {
+            PropertyGroup initial = new PropertyGroup(original, FileType.CSV, "fields/");
+            PropertyGroup appended = initial.addPropertyAsNew(testProperty).orElseThrow();
+            Assert.assertEquals(
+                    List.of(original.get(0), original.get(1), testProperty),
+                    appended.getPropertyList());
+        }
+    }
 }

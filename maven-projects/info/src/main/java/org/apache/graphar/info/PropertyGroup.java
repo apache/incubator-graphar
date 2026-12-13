@@ -60,7 +60,7 @@ public class PropertyGroup implements Iterable<Property> {
             return Optional.empty();
         }
         List<Property> newPropertyMap =
-                Stream.concat(propertyMap.values().stream(), Stream.of(property))
+                Stream.concat(propertyList.stream(), Stream.of(property))
                         .collect(Collectors.toUnmodifiableList());
         return Optional.of(new PropertyGroup(newPropertyMap, fileType, baseUri));
     }
