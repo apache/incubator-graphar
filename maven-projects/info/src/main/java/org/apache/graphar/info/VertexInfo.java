@@ -126,7 +126,7 @@ public class VertexInfo {
 
         private PropertyGroups buildPropertyGroups() {
             if (propertyGroupsAsListTemp == null) {
-                return propertyGroups;
+                return propertyGroups == null ? new PropertyGroups(List.of()) : propertyGroups;
             }
             if (propertyGroups == null) {
                 return new PropertyGroups(propertyGroupsAsListTemp);

@@ -224,4 +224,23 @@ public class VertexInfoTest {
         Assert.assertEquals(List.of("customer"), first.getLabels());
         Assert.assertEquals(List.of("customer", "supplier"), second.getLabels());
     }
+
+    @Test
+    public void omittedPropertyGroupsMatchExplicitEmptyGroups() {
+        VertexInfo.VertexInfoBuilder builder =
+                VertexInfo.builder()
+                        .type("person")
+                        .baseUri("person/")
+                        .chunkSize(100)
+                        .version("gar/v1");
+        VertexInfo omitted = builder.build();
+        VertexInfo explicit = builder.addPropertyGroups(List.of()).build();
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
+        Assert.assertEquals(0, omitted.getPropertyGroupNum());
+        Assert.assertTrue(omitted.isValidated());
+        Assert.assertEquals(explicit.dump(), omitted.dump());
+        Assert.assertEquals(
+                new VertexInfo("person", 100, List.of(), "person/", "gar/v1").dump(),
+                omitted.dump());
+    }
 }
