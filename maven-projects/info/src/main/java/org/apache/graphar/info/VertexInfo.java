@@ -289,22 +289,16 @@ public class VertexInfo {
 
     public URI getPropertyGroupUri(PropertyGroup propertyGroup) {
         checkPropertyGroupExist(propertyGroup);
-        return directory(getBaseUri()).resolve(propertyGroup.getBaseUri());
+        return UriUtils.asDirectoryUri(getBaseUri()).resolve(propertyGroup.getBaseUri());
     }
 
     public URI getPropertyGroupChunkUri(PropertyGroup propertyGroup, long chunkIndex) {
-        // PropertyGroup will be checked in getPropertyGroupPrefix
-        return directory(getPropertyGroupUri(propertyGroup)).resolve("chunk" + chunkIndex);
+        return UriUtils.asDirectoryUri(getPropertyGroupUri(propertyGroup))
+                .resolve("chunk" + chunkIndex);
     }
 
     public URI getVerticesNumFileUri() {
-        return directory(getBaseUri()).resolve("vertex_count");
-    }
-
-    private static URI directory(URI uri) {
-        return uri.toString().isEmpty() || uri.toString().endsWith("/")
-                ? uri
-                : URI.create(uri + "/");
+        return UriUtils.asDirectoryUri(getBaseUri()).resolve("vertex_count");
     }
 
     public void dump(Writer output) {

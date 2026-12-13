@@ -546,19 +546,7 @@ public class EdgeInfo {
         if (childPath == null) {
             throw new IllegalArgumentException("childPath must not be null");
         }
-        return asDirectoryUri(baseUri).resolve(asRelativeReference(childPath));
-    }
-
-    /**
-     * Returns the base URI in the directory form URI resolution requires, because resolving against
-     * a URI whose path has no trailing separator replaces its last segment.
-     */
-    private static URI asDirectoryUri(URI baseUri) {
-        String rawPath = baseUri.getRawPath();
-        if (rawPath == null) {
-            throw new IllegalArgumentException("baseUri must be hierarchical, but was " + baseUri);
-        }
-        return rawPath.endsWith("/") ? baseUri : URI.create(baseUri + "/");
+        return UriUtils.asDirectoryUri(baseUri).resolve(asRelativeReference(childPath));
     }
 
     /**
