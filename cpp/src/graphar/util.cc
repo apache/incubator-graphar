@@ -21,6 +21,7 @@
 #include <string>
 
 #include "arrow/api.h"
+#include "arrow/array/concatenate.h"
 
 #include "graphar/util.h"
 
@@ -35,6 +36,35 @@ std::shared_ptr<arrow::Array> GetArrowArrayByChunkIndex(
     std::shared_ptr<arrow::ChunkedArray> const& chunk_array,
     int64_t chunk_index) {
   return chunk_array->chunk(chunk_index);
+}
+
+Result<std::shared_ptr<arrow::Array>> CombineChunkedArray(
+    std::shared_ptr<arrow::ChunkedArray> const& chunked_array) {
+  if (chunked_array == nullptr) {
+    return Status::Invalid("The chunked array is null.");
+  }
+  if (chunked_array->num_chunks() == 1) {
+    return chunked_array->chunk(0);
+  }
+  if (chunked_array->num_chunks() == 0) {
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+        auto empty, arrow::MakeEmptyArray(chunked_array->type()));
+    return empty;
+  }
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+      auto combined, arrow::Concatenate(chunked_array->chunks()));
+  return combined;
+}
+
+Result<std::shared_ptr<arrow::Array>> GetFirstValueAsArray(
+    std::shared_ptr<arrow::ChunkedArray> const& chunked_array) {
+  if (chunked_array == nullptr) {
+    return Status::Invalid("The chunked array is null.");
+  }
+  if (chunked_array->length() == 0) {
+    return Status::IndexError("The chunked array is empty.");
+  }
+  return CombineChunkedArray(chunked_array->Slice(0, 1));
 }
 
 Result<const void*> GetArrowArrayData(

@@ -18,12 +18,15 @@
  */
 
 #include <cstdlib>
+#include <filesystem>
 
 #include "arrow/api.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include "./util.h"
 #include "graphar/api/arrow_reader.h"
+#include "graphar/reader_util.h"
+#include "parquet/arrow/writer.h"
 
 namespace graphar {
 
@@ -819,6 +822,93 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
     REQUIRE(reader->next_chunk().IsIndexError());
     REQUIRE(reader->seek(1024).IsIndexError());
   }
+}
+
+TEST_CASE_METHOD(GlobalFixture, "MultiRowGroupOffsetTest") {
+  // copy the sample graph and rewrite the offset files of the edges with
+  // small row groups, so that the offset column is read as several chunks
+  namespace fs = std::filesystem;
+  std::string src_dir = test_data_dir + "/ldbc_sample/parquet";
+  fs::path dst_dir = fs::temp_directory_path() / "gar_multi_row_group_offset";
+  fs::remove_all(dst_dir);
+  fs::copy(src_dir, dst_dir, fs::copy_options::recursive);
+  const int64_t kRowGroupLength = 7;
+  fs::path offset_dir =
+      dst_dir / "edge/person_knows_person/ordered_by_source/offset";
+  for (const auto& entry : fs::directory_iterator(offset_dir)) {
+    std::string file_path = entry.path().string();
+    std::unique_ptr<parquet::arrow::FileReader> parquet_reader;
+    REQUIRE(util::OpenParquetArrowReader(
+                file_path, arrow::default_memory_pool(), &parquet_reader)
+                .ok());
+    auto maybe_table = ReadParquetTable(parquet_reader.get());
+    REQUIRE(maybe_table.ok());
+    auto table = maybe_table.ValueOrDie();
+    parquet_reader.reset();
+    auto maybe_output = arrow::io::FileOutputStream::Open(file_path);
+    REQUIRE(maybe_output.ok());
+    auto output = maybe_output.ValueOrDie();
+    REQUIRE(parquet::arrow::WriteTable(*table, arrow::default_memory_pool(),
+                                       output, kRowGroupLength)
+                .ok());
+    REQUIRE(output->Close().ok());
+  }
+
+  std::string src_type = "person", edge_type = "knows", dst_type = "person";
+  auto expected_graph_info =
+      GraphInfo::Load(src_dir + "/ldbc_sample.graph.yml").value();
+  auto graph_info =
+      GraphInfo::Load((dst_dir / "ldbc_sample.graph.yml").string()).value();
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+
+  SECTION("AdjListOffsetArrowChunkReader") {
+    auto expected_reader = AdjListOffsetArrowChunkReader::Make(
+                               expected_graph_info, src_type, edge_type,
+                               dst_type, AdjListType::ordered_by_source)
+                               .value();
+    auto reader = AdjListOffsetArrowChunkReader::Make(
+                      graph_info, src_type, edge_type, dst_type,
+                      AdjListType::ordered_by_source)
+                      .value();
+    // the first chunk (after seeking into the middle of the file as well)
+    for (IdType seek_id : {0, 3, 10}) {
+      REQUIRE(expected_reader->seek(seek_id).ok());
+      REQUIRE(reader->seek(seek_id).ok());
+      auto expected = expected_reader->GetChunk().value();
+      auto array = reader->GetChunk().value();
+      REQUIRE(array->length() == 101 - seek_id);
+      REQUIRE(array->Equals(*expected));
+    }
+    // all the other chunks
+    while (expected_reader->next_chunk().ok()) {
+      REQUIRE(reader->next_chunk().ok());
+      auto expected = expected_reader->GetChunk().value();
+      auto array = reader->GetChunk().value();
+      REQUIRE(array->Equals(*expected));
+    }
+    REQUIRE(reader->next_chunk().IsIndexError());
+  }
+
+  SECTION("GetAdjListOffsetOfVertex") {
+    auto expected_edge_info =
+        expected_graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+    // check all the vertices, including the ones whose begin and end offsets
+    // lie in different row groups
+    for (IdType vid = 0; vid < 903; ++vid) {
+      auto expected = util::GetAdjListOffsetOfVertex(
+          expected_edge_info, expected_graph_info->GetPrefix(),
+          AdjListType::ordered_by_source, vid);
+      auto result =
+          util::GetAdjListOffsetOfVertex(edge_info, graph_info->GetPrefix(),
+                                         AdjListType::ordered_by_source, vid);
+      REQUIRE(expected.status().ok());
+      REQUIRE(result.status().ok());
+      REQUIRE(result.value() == expected.value());
+    }
+  }
+
+  fs::remove_all(dst_dir);
 }
 
 TEST_CASE_METHOD(GlobalFixture, "EmptyChunkTest") {
