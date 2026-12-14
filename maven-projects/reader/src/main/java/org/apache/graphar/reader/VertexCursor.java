@@ -1,0 +1,183 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.graphar.reader;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.graphar.info.VertexInfo;
+import org.apache.graphar.io.PhysicalReader;
+import org.apache.graphar.io.ReadReport;
+import org.apache.graphar.io.RowRange;
+
+/**
+ * A closeable cursor over a half-open range of vertices in index order. Each vertex is joined with
+ * the same row of the selected property group chunks, which GraphAr aligns by row position. When no
+ * property is selected the IDs are produced from the range alone and no chunk is read.
+ */
+public final class VertexCursor implements AutoCloseable {
+    static final String INDEX_COLUMN = "_graphArVertexIndex";
+
+    private final VertexInfo vertexInfo;
+    private final URI datasetRoot;
+    private final PhysicalReader physicalReader;
+    private final List<Segment> segments;
+    private final List<PropertySelection> selections;
+    private final long endExclusive;
+    private final List<ReadReport> reports = new ArrayList<>();
+    private long nextId;
+    private int segmentIndex;
+    private AlignedRows rows;
+    private GraphVertex current;
+    private boolean closed;
+
+    VertexCursor(
+            VertexInfo vertexInfo,
+            URI datasetRoot,
+            PhysicalReader physicalReader,
+            List<Segment> segments,
+            List<PropertySelection> selections,
+            long begin,
+            long endExclusive) {
+        this.vertexInfo = vertexInfo;
+        this.datasetRoot = datasetRoot;
+        this.physicalReader = physicalReader;
+        this.segments = List.copyOf(segments);
+        this.selections = selections;
+        this.nextId = begin;
+        this.endExclusive = endExclusive;
+    }
+
+    /**
+     * Advances to the next vertex.
+     *
+     * @return whether a vertex is available
+     * @throws IOException if a chunk cannot be read
+     */
+    public boolean next() throws IOException {
+        current = null;
+        while (!closed) {
+            if (selections.isEmpty()) {
+                if (nextId == endExclusive) {
+                    close();
+                    return false;
+                }
+                current = new GraphVertex(nextId++, Map.of());
+                return true;
+            }
+            if (rows == null) {
+                if (segmentIndex == segments.size()) {
+                    close();
+                    return false;
+                }
+                rows = open(segments.get(segmentIndex++));
+                continue;
+            }
+            if (!rows.next()) {
+                AlignedRows finished = rows;
+                rows = null;
+                finished.close();
+                continue;
+            }
+            Object index = rows.value(0, 0);
+            if (!(index instanceof Long) || (Long) index != nextId) {
+                throw new IllegalArgumentException(
+                        "GraphAr vertex index " + index + " does not match row position " + nextId);
+            }
+            Map<String, Object> properties = new LinkedHashMap<>();
+            for (int chunk = 0; chunk < selections.size(); chunk++) {
+                List<String> names = selections.get(chunk).names;
+                int offset = chunk == 0 ? 1 : 0;
+                for (int column = 0; column < names.size(); column++) {
+                    properties.put(names.get(column), rows.value(chunk, column + offset));
+                }
+            }
+            current = new GraphVertex(nextId++, properties);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns the current vertex after {@link #next()} returns {@code true}.
+     *
+     * @return the current vertex
+     */
+    public GraphVertex vertex() {
+        if (current == null) {
+            throw new IllegalStateException("No current vertex. Call next() first.");
+        }
+        return current;
+    }
+
+    /**
+     * Returns the physical read reports of the chunks opened so far, in request order.
+     *
+     * @return the read reports
+     */
+    public List<ReadReport> reports() {
+        return List.copyOf(reports);
+    }
+
+    @Override
+    public void close() throws IOException {
+        closed = true;
+        current = null;
+        if (rows != null) {
+            AlignedRows open = rows;
+            rows = null;
+            open.close();
+        }
+    }
+
+    private AlignedRows open(Segment segment) throws IOException {
+        List<URI> uris = new ArrayList<>();
+        List<List<String>> columns = new ArrayList<>();
+        for (int index = 0; index < selections.size(); index++) {
+            PropertySelection selection = selections.get(index);
+            uris.add(
+                    DatasetUris.resolve(
+                            datasetRoot,
+                            vertexInfo.getPropertyGroupChunkUri(selection.group, segment.chunk)));
+            if (index == 0) {
+                List<String> leading = new ArrayList<>();
+                leading.add(INDEX_COLUMN);
+                leading.addAll(selection.names);
+                columns.add(leading);
+            } else {
+                columns.add(selection.names);
+            }
+        }
+        return AlignedRows.open(physicalReader, uris, columns, segment.range, reports);
+    }
+
+    static final class Segment {
+        private final long chunk;
+        private final RowRange range;
+
+        Segment(long chunk, RowRange range) {
+            this.chunk = chunk;
+            this.range = range;
+        }
+    }
+}
