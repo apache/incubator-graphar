@@ -32,6 +32,10 @@ if(NOT @BUILD_ARROW_FROM_SOURCE@)
   find_dependency(Parquet)
   find_dependency(ArrowDataset)
   find_dependency(ArrowAcero)
+  # Since Arrow 26.0.0 the S3 filesystem is a separate ArrowS3 module.
+  if("@ArrowS3_FOUND@")
+    find_dependency(ArrowS3)
+  endif()
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/graphar-targets.cmake")

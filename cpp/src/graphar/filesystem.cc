@@ -146,7 +146,7 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
   }
   builder.memory_pool(arrow::default_memory_pool());
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto reader, builder.Build());
-#if defined(ARROW_VERSION) && ARROW_VERSION <= 20000000
+#if defined(ARROW_VERSION) && ARROW_VERSION < 24000000
   std::shared_ptr<arrow::Table> table;
   if (column_indices.empty()) {
     RETURN_NOT_ARROW_OK(reader->ReadTable(&table));
@@ -394,8 +394,8 @@ Result<std::shared_ptr<FileSystem>> FileSystemFromUriOrPath(
 
 // arrow::fs::InitializeS3 and arrow::fs::FinalizeS3 need arrow_version >= 15
 Status InitializeS3() {
-#if defined(ARROW_VERSION) && ARROW_VERSION > 14000000
-#if defined(ARROW_S3)
+#if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
+#if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
   auto options = arrow::fs::S3GlobalOptions::Defaults();
 #endif
 #else
@@ -403,7 +403,7 @@ Status InitializeS3() {
   options.log_level = arrow::fs::S3LogLevel::Fatal;
 #endif
 #if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
-#if defined(ARROW_S3)
+#if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
   RETURN_NOT_ARROW_OK(arrow::fs::InitializeS3(options));
 #endif
 #endif
@@ -412,7 +412,7 @@ Status InitializeS3() {
 
 Status FinalizeS3() {
 #if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
-#if defined(ARROW_S3)
+#if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
   RETURN_NOT_ARROW_OK(arrow::fs::FinalizeS3());
 #endif
 #endif

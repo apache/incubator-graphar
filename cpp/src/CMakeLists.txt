@@ -168,6 +168,14 @@ else()
     endif()
   endif()
 
+  if(ArrowS3_FOUND)
+    if(USE_STATIC_ARROW)
+      target_link_libraries(graphar PRIVATE ArrowS3::arrow_s3_static)
+    else()
+      target_link_libraries(graphar PRIVATE ArrowS3::arrow_s3_shared)
+    endif()
+  endif()
+
   # Public headers expose Arrow/Parquet types, so consumers of graphar need the
   # Arrow usage requirements (include directories, definitions, libraries).
   if(USE_STATIC_ARROW)

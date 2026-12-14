@@ -169,6 +169,12 @@ jobs:
         # Homebrew's apache-arrow is built without ORC support, so it is removed
         # here and Arrow is built from source in the next step (with ARROW_ORC).
         brew uninstall apache-arrow || true
+        # CMake 4.5 fails to configure the Boost 1.88 bundled by Arrow 24
+        # (boost/libs/locale source_group error), so pin the last working CMake.
+        # It is installed into the setup-python bin dir, which precedes Homebrew
+        # in PATH, and is also used by the GraphAr build below.
+        pip install "cmake==4.4.5"
+        cmake --version | grep -q "cmake version 4.4.5"
         git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: Build Arrow from source (with ORC)
