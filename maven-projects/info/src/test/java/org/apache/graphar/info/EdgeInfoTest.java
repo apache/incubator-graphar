@@ -22,6 +22,7 @@ package org.apache.graphar.info;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.graphar.info.type.AdjListType;
 import org.apache.graphar.info.type.FileType;
@@ -130,14 +131,22 @@ public class EdgeInfoTest {
     }
 
     @Test
-    public void emptyPropertyGroupsEdgeBuilderTest() {
-        EdgeInfo.EdgeInfoBuilder edgeInfoBuilder =
+    public void omittedPropertyGroupsMatchExplicitEmptyGroups() {
+        EdgeInfo.EdgeInfoBuilder builder =
                 createBaseEdgeInfoBuilder()
                         .dstType("person")
-                        .adjacentLists(List.of(TestUtil.orderedBySource, TestUtil.orderedByDest));
-        IllegalArgumentException illegalArgumentException =
-                Assert.assertThrows(IllegalArgumentException.class, edgeInfoBuilder::build);
-        Assert.assertEquals("PropertyGroups is empty", illegalArgumentException.getMessage());
+                        .addAdjacentList(TestUtil.orderedBySource);
+
+        EdgeInfo omitted = builder.build();
+        EdgeInfo explicit = builder.addPropertyGroups(List.of()).build();
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
+        Assert.assertEquals(0, omitted.getPropertyGroupNum());
+        Assert.assertTrue(omitted.isValidated());
+        Assert.assertEquals(explicit.dump(), omitted.dump());
+
+        EdgeInfo withProperties = builder.addPropertyGroup(TestUtil.pg1).build();
+        Assert.assertEquals(List.of(TestUtil.pg1), withProperties.getPropertyGroups());
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
     }
 
     @Test
@@ -168,6 +177,106 @@ public class EdgeInfoTest {
 
         Assert.assertEquals(2, edgeInfo.getAdjacentLists().size());
         Assert.assertEquals(2, edgeInfo.getPropertyGroups().size());
+    }
+
+    @Test
+    public void builderRetainsAddedPropertyGroupsOnReuse() {
+        EdgeInfo.EdgeInfoBuilder builder =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .addPropertyGroup(TestUtil.pg1);
+        EdgeInfo first = builder.build();
+        Assert.assertEquals(List.of(TestUtil.pg1), builder.build().getPropertyGroups());
+        builder.addPropertyGroup(TestUtil.pg2).addPropertyGroup(TestUtil.pg3);
+        Assert.assertEquals(
+                List.of(TestUtil.pg1, TestUtil.pg2, TestUtil.pg3),
+                builder.build().getPropertyGroups());
+        Assert.assertEquals(List.of(TestUtil.pg1), first.getPropertyGroups());
+    }
+
+    @Test
+    public void builderAppendsEveryGroupToTheInitialGroupsInOrder() {
+        EdgeInfo.EdgeInfoBuilder builder =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .propertyGroups(new PropertyGroups(List.of(TestUtil.pg1)))
+                        .addPropertyGroup(TestUtil.pg2)
+                        .addPropertyGroups(List.of(TestUtil.pg3));
+        List<PropertyGroup> expected = List.of(TestUtil.pg1, TestUtil.pg2, TestUtil.pg3);
+        Assert.assertEquals(expected, builder.build().getPropertyGroups());
+        Assert.assertEquals(expected, builder.build().getPropertyGroups());
+    }
+
+    @Test
+    public void duplicateAdditionKeepsExistingGroups() {
+        EdgeInfo edge =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .propertyGroups(new PropertyGroups(List.of(TestUtil.pg1)))
+                        .addPropertyGroup(TestUtil.pg1)
+                        .build();
+        Assert.assertEquals(List.of(TestUtil.pg1), edge.getPropertyGroups());
+    }
+
+    @Test
+    public void builderKeepsPreviousLayoutsIndependent() {
+        EdgeInfo.EdgeInfoBuilder builder =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .addPropertyGroup(TestUtil.pg1);
+        EdgeInfo first = builder.build();
+        EdgeInfo second = builder.addAdjacentList(TestUtil.orderedByDest).build();
+        Assert.assertFalse(first.hasAdjListType(AdjListType.ordered_by_dest));
+        Assert.assertTrue(second.hasAdjListType(AdjListType.ordered_by_dest));
+    }
+
+    @Test
+    public void builderAcceptsImmutableLayoutMaps() {
+        EdgeInfo edge =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .adjacentLists(
+                                Map.of(AdjListType.ordered_by_source, TestUtil.orderedBySource))
+                        .addAdjacentList(TestUtil.orderedByDest)
+                        .addPropertyGroup(TestUtil.pg1)
+                        .build();
+        Assert.assertEquals(2, edge.getAdjacentLists().size());
+    }
+
+    @Test
+    public void builderDerivesTheTripletFromCurrentTypes() {
+        EdgeInfo.EdgeInfoBuilder builder =
+                createBaseEdgeInfoBuilder()
+                        .dstType("person")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .addPropertyGroup(TestUtil.pg1);
+        EdgeInfo first = builder.build();
+        EdgeInfo second = builder.edgeType("works_at").dstType("company").build();
+        Assert.assertEquals("works_at", second.getEdgeType());
+        Assert.assertEquals("company", second.getDstType());
+        Assert.assertEquals("knows", first.getEdgeType());
+        Assert.assertEquals("person", first.getDstType());
+    }
+
+    @Test
+    public void builderDerivesTheBaseUriFromTheCurrentPrefix() {
+        EdgeInfo.EdgeInfoBuilder builder =
+                EdgeInfo.builder()
+                        .edgeTriplet("person", "knows", "person")
+                        .chunkSize(1024)
+                        .srcChunkSize(100)
+                        .dstChunkSize(100)
+                        .version("gar/v1")
+                        .prefix("first/")
+                        .addAdjacentList(TestUtil.orderedBySource)
+                        .addPropertyGroup(TestUtil.pg1);
+        EdgeInfo first = builder.build();
+        Assert.assertEquals(URI.create("second/"), builder.prefix("second/").build().getBaseUri());
+        Assert.assertEquals(URI.create("first/"), first.getBaseUri());
     }
 
     @Test
