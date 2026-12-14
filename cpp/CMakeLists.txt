@@ -323,6 +323,9 @@ else()
   if(NOT ${Arrow_FOUND})
     message(FATAL_ERROR "apache-arrow is required, please install it and retry")
   endif()
+  if(${Arrow_VERSION} VERSION_LESS "13.0.0")
+    message(FATAL_ERROR "apache-arrow >= 13.0.0 is required, but ${Arrow_VERSION} is found")
+  endif()
   find_package(ArrowDataset QUIET)
   if(NOT ${ArrowDataset_FOUND})
     message(FATAL_ERROR "apache-arrow-dataset is required, please install it and retry")
@@ -346,6 +349,16 @@ else()
   find_package(Parquet QUIET)
   if(NOT ${Parquet_FOUND})
     message(FATAL_ERROR "parquet is required, please install it and retry")
+  endif()
+
+  # Since Arrow 26.0.0 the S3 filesystem is a separate ArrowS3 module.
+  if(ARROW_S3 AND ${Arrow_VERSION} VERSION_GREATER_EQUAL "26.0.0")
+    find_package(ArrowS3 QUIET)
+    if(NOT ${ArrowS3_FOUND})
+      message(WARNING "apache-arrow is built with S3, but the arrow-s3 module is not found, S3 related functionalities will be disabled."
+      )
+      add_definitions(-DGRAPHAR_ARROW_S3_DISABLED)
+    endif()
   endif()
 
   # Update C++ standard based on detected system Arrow version

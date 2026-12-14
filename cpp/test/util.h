@@ -32,7 +32,7 @@ namespace graphar {
 
 inline arrow::Result<std::shared_ptr<arrow::Table>> ReadParquetTable(
     parquet::arrow::FileReader* reader) {
-#if ARROW_VERSION <= 20000000
+#if ARROW_VERSION < 24000000
   std::shared_ptr<arrow::Table> table;
   ARROW_RETURN_NOT_OK(reader->ReadTable(&table));
   return table;

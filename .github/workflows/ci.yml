@@ -40,11 +40,32 @@ concurrency:
 jobs:
   ubuntu:
     # TODO use ubuntu-latest
-    name: Ubuntu 22.04 C++
+    name: Ubuntu 22.04 C++ (Arrow ${{ matrix.arrow-version }})
     runs-on: ubuntu-22.04
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     env:
       GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      # "latest" installs the newest Arrow from the Apache apt repository;
+      # any other value is an exact Debian package version (the "-1" suffix
+      # is the package revision apt requires for exact version matching).
+      ARROW_VERSION: ${{ matrix.arrow-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned versions cover the minimum supported Arrow (13) and both sides
+        # of the ARROW_VERSION gates in the sources (15, 19, 21, 24). The full
+        # pipeline (lint, docs, coverage, benchmarks, static build) runs only
+        # on "latest".
+        arrow-version:
+          - "13.0.0-1"
+          - "14.0.1-1"
+          - "18.1.0-1"
+          - "20.0.0-1"
+          - "21.0.0-1"
+          - "22.0.0-1"
+          - "23.0.1-1"
+          - "24.0.0-1"
+          - "latest"
     steps:
     - uses: actions/checkout@v4
       with:
@@ -54,23 +75,36 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ~/.ccache
-        key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+        key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
         restore-keys: |
-          ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-
-          ${{ runner.os }}-ccache-
+          ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-
+          ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-
 
     - name: Install dependencies
       run: |
 
-        # install the latest arrow deb to test arrow
+        # install arrow from the Apache apt repository
         wget -c https://apache.jfrog.io/artifactory/arrow/"$(lsb_release --id --short | tr 'A-Z' 'a-z')"/apache-arrow-apt-source-latest-$(lsb_release --codename --short).deb \
             -P /tmp/
         sudo apt-get install -y /tmp/apache-arrow-apt-source-latest-"$(lsb_release --codename --short)".deb
         sudo apt-get update -y
-        sudo apt install -y libarrow-dev \
-                            libarrow-dataset-dev \
-                            libarrow-acero-dev \
-                            libparquet-dev
+        if [ "$ARROW_VERSION" = "latest" ]; then
+          # libarrow-s3-dev: since Arrow 26 S3 is a separate module.
+          sudo apt install -y libarrow-dev \
+                              libarrow-dataset-dev \
+                              libarrow-acero-dev \
+                              libarrow-s3-dev \
+                              libparquet-dev
+        else
+          # The dev packages depend on each other with exact (=) version
+          # constraints, so they must all be pinned in a single apt invocation.
+          # libarrow-compute-dev was split out of libarrow-dev in Arrow 21.
+          ARROW_PACKAGES="libarrow-dev=$ARROW_VERSION libarrow-dataset-dev=$ARROW_VERSION libarrow-acero-dev=$ARROW_VERSION libparquet-dev=$ARROW_VERSION"
+          if dpkg --compare-versions "$ARROW_VERSION" ge 21; then
+            ARROW_PACKAGES="$ARROW_PACKAGES libarrow-compute-dev=$ARROW_VERSION"
+          fi
+          sudo apt install -y $ARROW_PACKAGES
+        fi
         sudo apt-get install -y libboost-graph-dev ccache libcurl4-openssl-dev doxygen lcov ninja-build
 
         # install benchmark
@@ -97,6 +131,7 @@ jobs:
         cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON -DBUILD_EXAMPLES=ON -DBUILD_BENCHMARKS=ON -DGRAPHAR_ENABLE_COVERAGE=ON
 
     - name: cpplint
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp/build"
       run: |
         if ! ninja graphar-cpplint; then
@@ -111,6 +146,7 @@ jobs:
         fi
 
     - name: Build Docs
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp/build"
       run: |
         cmake -DENABLE_DOCS=ON ..
@@ -127,6 +163,7 @@ jobs:
         ctest --output-on-failure
 
     - name: Benchmark
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp/build/benchmarks"
       run: |
         ./graph_info_benchmark
@@ -134,6 +171,7 @@ jobs:
         ./label_filter_benchmark
 
     - name: Generate coverage info
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp/build"
       run: |
         lcov --capture --directory . --output-file coverage.info
@@ -142,6 +180,7 @@ jobs:
         lcov --list coverage.info
 
     - name: Upload coverage reports to Codecov
+      if: matrix.arrow-version == 'latest'
       uses: codecov/codecov-action@v4
       with:
         flags: cpp
@@ -159,6 +198,7 @@ jobs:
         popd
 
     - name: Benchmark-release
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp/build-release/benchmarks"
       run: |
         ./graph_info_benchmark
@@ -166,6 +206,7 @@ jobs:
         ./label_filter_benchmark
 
     - name: Use Static Arrow
+      if: matrix.arrow-version == 'latest'
       working-directory: "cpp"
       run: |
         mkdir build-static
@@ -177,7 +218,7 @@ jobs:
         popd
 
     - name: Upload libgraphar.a artifact
-      if: github.event_name == 'push'
+      if: matrix.arrow-version == 'latest' && github.event_name == 'push'
       uses: actions/upload-artifact@v4
       with:
         name: ubuntu-libgraphar.a

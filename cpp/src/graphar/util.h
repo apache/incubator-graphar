@@ -265,7 +265,7 @@ static arrow::Status OpenParquetArrowReader(
     std::unique_ptr<parquet::arrow::FileReader>* parquet_reader) {
   std::shared_ptr<arrow::io::RandomAccessFile> input;
   ARROW_ASSIGN_OR_RAISE(input, arrow::io::ReadableFile::Open(file_path));
-#if defined(ARROW_VERSION) && ARROW_VERSION <= 20000000
+#if defined(ARROW_VERSION) && ARROW_VERSION < 19000000
   ARROW_RETURN_NOT_OK(parquet::arrow::OpenFile(input, pool, parquet_reader));
 #else
   ARROW_ASSIGN_OR_RAISE(auto reader, parquet::arrow::OpenFile(input, pool));
