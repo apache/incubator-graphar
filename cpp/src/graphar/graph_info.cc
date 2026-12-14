@@ -101,7 +101,10 @@ std::string BuildPath(const std::vector<std::string>& paths) {
 }  // namespace
 
 bool operator==(const Property& lhs, const Property& rhs) {
-  return (lhs.name == rhs.name) && (lhs.type == rhs.type) &&
+  const bool same_type = (lhs.type == nullptr || rhs.type == nullptr)
+                             ? lhs.type == rhs.type
+                             : lhs.type->Equals(*rhs.type);
+  return (lhs.name == rhs.name) && same_type &&
          (lhs.is_primary == rhs.is_primary) &&
          (lhs.is_nullable == rhs.is_nullable) &&
          (lhs.cardinality == rhs.cardinality);
