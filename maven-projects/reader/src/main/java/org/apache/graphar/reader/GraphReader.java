@@ -28,10 +28,10 @@ import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.storage.Storage;
 
 /**
- * Entry point for reading the topology and edge properties of a GraphAr dataset without JNI.
- * Metadata comes from {@code graphar-info}, chunk arithmetic from {@code graphar-core}, GraphAr
- * control files from a {@link Storage}, and every data chunk from a format-specific {@link
- * PhysicalReader}.
+ * Entry point for reading the topology, edge properties and vertex properties of a GraphAr dataset
+ * without JNI. Metadata comes from {@code graphar-info}, chunk arithmetic from {@code
+ * graphar-core}, GraphAr control files from a {@link Storage}, and every data chunk from a
+ * format-specific {@link PhysicalReader}.
  */
 public final class GraphReader {
     private final GraphInfo graphInfo;
@@ -102,5 +102,16 @@ public final class GraphReader {
                 datasetRoot,
                 storage,
                 physicalReader);
+    }
+
+    /**
+     * Opens one declared vertex type.
+     *
+     * @param vertexType the vertex type
+     * @return the vertex reader
+     */
+    public VertexReader vertex(String vertexType) {
+        return new VertexReader(
+                graphInfo.getVertexInfo(vertexType), datasetRoot, storage, physicalReader);
     }
 }
