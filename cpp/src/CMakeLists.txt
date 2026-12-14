@@ -21,25 +21,39 @@ add_library(graphar_thirdparty STATIC ${THIRDPARTY_SRC_FILES})
 target_include_directories(graphar_thirdparty
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty)
 target_compile_features(graphar_thirdparty PRIVATE cxx_std_17)
+set_target_properties(graphar_thirdparty PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(NOT MSVC)
-  target_compile_options(graphar_thirdparty PRIVATE -fPIC -w)
+  target_compile_options(graphar_thirdparty PRIVATE -w)
 endif()
 
 file(GLOB_RECURSE CORE_SRC_FILES "graphar/*.cc")
 if(GRAPHAR_BUILD_STATIC)
   add_library(graphar STATIC ${CORE_SRC_FILES})
+  # Allow linking the static library into shared libraries / extensions.
+  set_target_properties(graphar PROPERTIES POSITION_INDEPENDENT_CODE ON)
 else()
   add_library(graphar SHARED ${CORE_SRC_FILES})
 endif()
-install(TARGETS graphar graphar_thirdparty
-        EXPORT graphar-targets
-        ARCHIVE DESTINATION lib
-        LIBRARY DESTINATION lib
-        RUNTIME DESTINATION bin
-        INCLUDES
-        DESTINATION include)
-target_compile_features(graphar PRIVATE cxx_std_${GAR_CXX_STANDARD})
-target_include_directories(graphar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty)
+if(GRAPHAR_INSTALL)
+  install(TARGETS graphar graphar_thirdparty
+          EXPORT graphar-targets
+          ARCHIVE DESTINATION lib
+          LIBRARY DESTINATION lib
+          RUNTIME DESTINATION bin
+          INCLUDES
+          DESTINATION include)
+endif()
+# Public headers include "graphar/..." and "result/result.hpp" and use C++17
+# (C++20 with Arrow >= 24), so these are usage requirements of graphar.
+target_compile_features(graphar PUBLIC cxx_std_${GAR_CXX_STANDARD})
+target_include_directories(graphar
+                           PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+                                  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty>
+)
+if(GAR_ARROW_ORC)
+  # Used by public headers (e.g. writer_util.h), so consumers need it as well.
+  target_compile_definitions(graphar PUBLIC ARROW_ORC)
+endif()
 if(GRAPHAR_BUILD_STATIC)
   target_link_libraries(graphar PUBLIC graphar_thirdparty ${CMAKE_DL_LIBS})
 else()
@@ -47,7 +61,8 @@ else()
 endif()
 
 if(BUILD_ARROW_FROM_SOURCE)
-  target_include_directories(graphar SYSTEM BEFORE PRIVATE ${GAR_ARROW_INCLUDE_DIR})
+  target_include_directories(graphar SYSTEM BEFORE
+                             PUBLIC $<BUILD_INTERFACE:${GAR_ARROW_INCLUDE_DIR}>)
 
   set(GAR_BUNDLED_DEPS_STATIC_LIBS)
   list(APPEND
@@ -71,8 +86,10 @@ if(BUILD_ARROW_FROM_SOURCE)
     ${_OTHER_LIBS})
   get_target_property(graphar_bundled_dependencies_path graphar_bundled_dependencies
                       IMPORTED_LOCATION)
-  install(FILES ${CMAKE_BINARY_DIR}/${graphar_bundled_dependencies_path}
-                ${INSTALL_IS_OPTIONAL} DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  if(GRAPHAR_INSTALL)
+    install(FILES ${CMAKE_BINARY_DIR}/${graphar_bundled_dependencies_path}
+                  ${INSTALL_IS_OPTIONAL} DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  endif()
   string(APPEND ARROW_PC_LIBS_PRIVATE " -lgraphar_bundled_dependencies")
   list(INSERT ARROW_STATIC_INSTALL_INTERFACE_LIBS 0 "graphar_bundled_dependencies")
 
@@ -149,5 +166,19 @@ else()
                                     ArrowAcero::arrow_acero_shared
                                     -Wl,--no-whole-archive)
     endif()
+  endif()
+
+  # Public headers expose Arrow/Parquet types, so consumers of graphar need the
+  # Arrow usage requirements (include directories, definitions, libraries).
+  if(USE_STATIC_ARROW)
+    target_link_libraries(graphar
+                          INTERFACE Arrow::arrow_static Parquet::parquet_static
+                                    ArrowDataset::arrow_dataset_static
+                                    ArrowAcero::arrow_acero_static)
+  else()
+    target_link_libraries(graphar
+                          INTERFACE Arrow::arrow_shared Parquet::parquet_shared
+                                    ArrowDataset::arrow_dataset_shared
+                                    ArrowAcero::arrow_acero_shared)
   endif()
 endif()

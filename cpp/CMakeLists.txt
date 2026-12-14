@@ -40,6 +40,15 @@ project(graphar-cpp
         LANGUAGES C CXX
         VERSION ${GRAPHAR_VERSION})
 
+# PROJECT_IS_TOP_LEVEL is only set by CMake 3.21+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+  set(GRAPHAR_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
+elseif(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(GRAPHAR_IS_TOP_LEVEL ON)
+else()
+  set(GRAPHAR_IS_TOP_LEVEL OFF)
+endif()
+
 # ------------------------------------------------------------------------------
 # cmake options
 # ------------------------------------------------------------------------------
@@ -52,7 +61,12 @@ option(BUILD_DOCS_ONLY "Build docs only" OFF)
 option(USE_STATIC_ARROW "Link arrow static library" OFF)
 option(GRAPHAR_BUILD_STATIC "Build GraphAr as static libraries" OFF)
 option(BUILD_ARROW_FROM_SOURCE "Build Arrow from source" OFF)
-option(GRAPHAR_ENABLE_SANITIZER "Enable address sanitizer (Debug builds only)" ON)
+# Developer defaults: on for a top-level build, off when GraphAr is consumed via
+# add_subdirectory() so that the parent project keeps control over its build.
+option(GRAPHAR_ENABLE_WERROR "Treat compiler warnings as errors" ${GRAPHAR_IS_TOP_LEVEL})
+option(GRAPHAR_ENABLE_SANITIZER "Enable address sanitizer (Debug builds only)"
+       ${GRAPHAR_IS_TOP_LEVEL})
+option(GRAPHAR_INSTALL "Generate install rules for GraphAr" ${GRAPHAR_IS_TOP_LEVEL})
 option(GRAPHAR_ENABLE_COVERAGE "Enable coverage instrumentation (Debug builds only)" OFF)
 
 if(USE_STATIC_ARROW)
@@ -88,7 +102,9 @@ endif()
 # setting default cmake type to Release
 # ------------------------------------------------------------------------------
 set(DEFAULT_BUILD_TYPE "Release")
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+if(GRAPHAR_IS_TOP_LEVEL
+   AND NOT CMAKE_BUILD_TYPE
+   AND NOT CMAKE_CONFIGURATION_TYPES)
   message(STATUS "Setting build type to '${DEFAULT_BUILD_TYPE}' as none was specified.")
   set(CMAKE_BUILD_TYPE
       "${DEFAULT_BUILD_TYPE}"
@@ -115,13 +131,20 @@ endif()
 
 set(GAR_CXX_STANDARD 17)
 
+# Compile options below are directory-scoped: they apply to GraphAr's own targets
+# only and never leak into a parent project that uses add_subdirectory().
 if(MSVC)
   # Avoid GCC/Clang-specific flags on MSVC.
   # C++17 is already enforced via CMAKE_CXX_STANDARD/target features.
 else()
-  set(CMAKE_CXX_FLAGS
-      "${CMAKE_CXX_FLAGS} -Wall -Werror -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-empty-body"
-  )
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
+                      $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
+                      $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-parameter>
+                      $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-function>
+                      $<$<COMPILE_LANGUAGE:CXX>:-Wno-empty-body>)
+  if(GRAPHAR_ENABLE_WERROR)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+  endif()
 endif()
 
 if(APPLE)
@@ -132,7 +155,8 @@ endif()
 
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0 -g -fno-omit-frame-pointer")
 if(GRAPHAR_ENABLE_SANITIZER)
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -fsanitize=address")
+  add_compile_options($<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fsanitize=address>
+  )
   # Linker flags are required to pull in the ASan runtime.
   set(CMAKE_EXE_LINKER_FLAGS_DEBUG "${CMAKE_EXE_LINKER_FLAGS_DEBUG} -fsanitize=address")
   set(CMAKE_SHARED_LINKER_FLAGS_DEBUG
@@ -146,6 +170,8 @@ set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -g")
 
 message(STATUS "[graphar] will build in type: ${CMAKE_BUILD_TYPE}")
 
+message(STATUS "[graphar] GRAPHAR_ENABLE_WERROR: ${GRAPHAR_ENABLE_WERROR}")
+message(STATUS "[graphar] GRAPHAR_INSTALL: ${GRAPHAR_INSTALL}")
 string(TOUPPER "${CMAKE_BUILD_TYPE}" CMAKE_BUILD_TYPE_UPPER)
 if(CMAKE_BUILD_TYPE_UPPER STREQUAL "DEBUG")
   message(STATUS "[graphar] GRAPHAR_ENABLE_SANITIZER: ${GRAPHAR_ENABLE_SANITIZER}")
@@ -315,8 +341,8 @@ if(BUILD_ARROW_FROM_SOURCE)
     set(GAR_CXX_STANDARD 20)
   endif()
   build_arrow()
-  add_definitions(-DARROW_ORC
-  )# Add macro, otherwise inconsistent in build phase with not from source.
+  # Exported as a PUBLIC compile definition of graphar (see src/CMakeLists.txt).
+  set(GAR_ARROW_ORC ON)
 else()
   # check if arrow is installed
   find_package(Arrow QUIET)
@@ -339,8 +365,8 @@ else()
     message(WARNING "apache-arrow is built without ORC extension, ORC related functionalities will be disabled."
     )
   else()
-    add_definitions(-DARROW_ORC
-    )# Add macro, otherwise inconsistent in build phase on ubuntu.
+    # Exported as a PUBLIC compile definition of graphar (see src/CMakeLists.txt).
+    set(GAR_ARROW_ORC ON)
   endif()
 
   find_package(Parquet QUIET)
@@ -387,28 +413,31 @@ endif()
 # ------------------------------------------------------------------------------
 # Install
 # ------------------------------------------------------------------------------
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/src/graphar
-        DESTINATION include
-        FILES_MATCHING
-        PATTERN "*.h")
+if(GRAPHAR_INSTALL)
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/src/graphar
+          DESTINATION include
+          FILES_MATCHING
+          PATTERN "*.h")
 
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/thirdparty/result
-        DESTINATION include
-        FILES_MATCHING
-        PATTERN "*.hpp")
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/thirdparty/result
+          DESTINATION include
+          FILES_MATCHING
+          PATTERN "*.hpp")
 
-configure_file(graphar-config.in.cmake "${PROJECT_BINARY_DIR}/graphar-config.cmake" @ONLY)
+  configure_file(graphar-config.in.cmake "${PROJECT_BINARY_DIR}/graphar-config.cmake"
+                 @ONLY)
 
-configure_file(graphar-config-version.in.cmake
-               "${PROJECT_BINARY_DIR}/graphar-config-version.cmake" @ONLY)
+  configure_file(graphar-config-version.in.cmake
+                 "${PROJECT_BINARY_DIR}/graphar-config-version.cmake" @ONLY)
 
-install(FILES "${PROJECT_BINARY_DIR}/graphar-config.cmake"
-              "${PROJECT_BINARY_DIR}/graphar-config-version.cmake"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/graphar)
+  install(FILES "${PROJECT_BINARY_DIR}/graphar-config.cmake"
+                "${PROJECT_BINARY_DIR}/graphar-config-version.cmake"
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/graphar)
 
-install(EXPORT graphar-targets
-        FILE graphar-targets.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/graphar)
+  install(EXPORT graphar-targets
+          FILE graphar-targets.cmake
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/graphar)
+endif()
 
 # ------------------------------------------------------------------------------
 # Format code & cpplint
