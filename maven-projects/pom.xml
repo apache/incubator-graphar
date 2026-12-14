@@ -97,6 +97,7 @@
         <module>storage-s3</module>
         <module>core</module>
         <module>reader</module>
+        <module>writer</module>
     </modules>
 
     <build>

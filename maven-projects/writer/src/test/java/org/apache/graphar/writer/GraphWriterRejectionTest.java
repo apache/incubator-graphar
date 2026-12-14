@@ -1,0 +1,250 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.graphar.writer;
+
+import static org.apache.graphar.writer.TestGraphs.BY_DEST;
+import static org.apache.graphar.writer.TestGraphs.BY_SOURCE;
+import static org.apache.graphar.writer.TestGraphs.edgeOf;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import org.apache.graphar.info.EdgeInfo;
+import org.apache.graphar.info.GraphInfo;
+import org.apache.graphar.info.Property;
+import org.apache.graphar.info.PropertyGroup;
+import org.apache.graphar.info.type.AdjListType;
+import org.apache.graphar.info.type.Cardinality;
+import org.apache.graphar.info.type.DataType;
+import org.apache.graphar.info.type.FileType;
+import org.apache.graphar.io.WriteMode;
+import org.apache.graphar.io.parquet.ParquetPhysicalWriter;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+/** Inputs the writer must refuse explicitly, before it publishes anything. */
+public class GraphWriterRejectionTest {
+    private static final long VERTICES = 8;
+
+    @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private final EdgeInfo edgeInfo =
+            TestGraphs.edge(
+                    3,
+                    4,
+                    TestGraphs.group(
+                            "scalars/",
+                            new Property("weight", DataType.DOUBLE, false, false),
+                            new Property("count", DataType.INT32, false, true)),
+                    TestGraphs.group(
+                            "lists/",
+                            new Property("scores", DataType.listOf(DataType.INT64), false, true),
+                            new Property("tags", DataType.listOf(DataType.STRING), false, true)));
+
+    private static EdgeRecord valid(long source, long destination) {
+        return edgeOf(
+                source,
+                destination,
+                "weight",
+                1.0,
+                "count",
+                1,
+                "scores",
+                List.of(1L),
+                "tags",
+                List.of("a"));
+    }
+
+    private static EdgeRecord with(String key, Object value) {
+        EdgeRecord valid = valid(1, 2);
+        java.util.Map<String, Object> properties =
+                new java.util.LinkedHashMap<>(valid.properties());
+        properties.put(key, value);
+        return new EdgeRecord(1, 2, properties);
+    }
+
+    private void rejects(EdgeInfo info, AdjListType layout, EdgeRecord... edges) throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        Path work = temporaryFolder.newFolder().toPath();
+        GraphWriter writer = TestGraphs.writer(TestGraphs.graph(info, root.toUri()), root);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        writer.writeEdges(
+                                info,
+                                layout,
+                                VERTICES,
+                                Arrays.asList(edges).iterator(),
+                                EdgeWriteOptions.defaults().withWorkDirectory(work)));
+
+        assertEquals(List.of(), TestGraphs.files(root));
+        assertEquals(0, java.nio.file.Files.list(work).count());
+    }
+
+    private void rejects(AdjListType layout, EdgeRecord... edges) throws Exception {
+        rejects(edgeInfo, layout, edges);
+    }
+
+    @Test
+    public void rejectsEndpointsOutsideTheDeclaredVertexCount() throws Exception {
+        rejects(BY_SOURCE, valid(1, 2), valid(VERTICES, 0));
+        rejects(BY_DEST, valid(1, 2), valid(0, VERTICES));
+        rejects(BY_SOURCE, valid(-1, 2));
+        rejects(BY_DEST, valid(1, -2));
+    }
+
+    @Test
+    public void rejectsNullRecords() throws Exception {
+        rejects(BY_SOURCE, valid(1, 2), null);
+    }
+
+    @Test
+    public void rejectsPropertiesThatDoNotMatchTheDeclaredNames() throws Exception {
+        rejects(BY_SOURCE, edgeOf(1, 2, "weight", 1.0));
+        rejects(BY_SOURCE, with("extra", 1));
+    }
+
+    @Test
+    public void rejectsValuesOfTheWrongTypeOrNullability() throws Exception {
+        rejects(BY_SOURCE, with("weight", "heavy"));
+        rejects(BY_SOURCE, with("weight", 1));
+        rejects(BY_SOURCE, with("weight", null));
+        rejects(BY_SOURCE, with("count", 1L));
+        rejects(BY_SOURCE, with("count", "1"));
+    }
+
+    @Test
+    public void rejectsValuesThatDoNotMatchTheDeclaredCardinality() throws Exception {
+        rejects(BY_SOURCE, with("scores", 5L));
+        rejects(BY_SOURCE, with("scores", List.of("x")));
+        rejects(BY_SOURCE, with("scores", Arrays.asList(1L, null)));
+        rejects(BY_SOURCE, with("tags", "a"));
+    }
+
+    @Test
+    public void rejectsEdgePropertiesWithMultipleCardinality() throws Exception {
+        EdgeInfo multi =
+                TestGraphs.edge(
+                        3,
+                        4,
+                        TestGraphs.group(
+                                "tags/",
+                                new Property(
+                                        "tags", DataType.STRING, Cardinality.SET, false, true)));
+        rejects(multi, BY_SOURCE, edgeOf(1, 2, "tags", List.of("a")));
+    }
+
+    @Test
+    public void rejectsUnorderedAndUndeclaredLayouts() throws Exception {
+        EdgeInfo unordered =
+                TestGraphs.edge(
+                        3,
+                        4,
+                        FileType.PARQUET,
+                        List.of(AdjListType.unordered_by_source, BY_SOURCE));
+        rejects(unordered, AdjListType.unordered_by_source, edgeOf(1, 2));
+        EdgeInfo sourceOnly = TestGraphs.edge(3, 4, FileType.PARQUET, List.of(BY_SOURCE));
+        rejects(sourceOnly, BY_DEST, edgeOf(1, 2));
+    }
+
+    @Test
+    public void rejectsNonParquetLayoutsAndPropertyGroups() throws Exception {
+        rejects(TestGraphs.edge(3, 4, FileType.ORC, List.of(BY_SOURCE)), BY_SOURCE, edgeOf(1, 2));
+        PropertyGroup csv =
+                new PropertyGroup(
+                        List.of(new Property("weight", DataType.DOUBLE, false, false)),
+                        FileType.CSV,
+                        "csv/");
+        rejects(
+                TestGraphs.edge(3, 4, FileType.PARQUET, List.of(BY_SOURCE), csv),
+                BY_SOURCE,
+                edgeOf(1, 2, "weight", 1.0));
+    }
+
+    @Test
+    public void refusesToOverwriteAPublishedLayoutByDefault() throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        GraphInfo graph = TestGraphs.graph(edgeInfo, root.toUri());
+        GraphWriter writer = TestGraphs.writer(graph, root);
+        writer.writeEdges(
+                edgeInfo,
+                BY_SOURCE,
+                VERTICES,
+                Arrays.asList(valid(1, 2)).iterator(),
+                EdgeWriteOptions.defaults());
+        List<String> before = TestGraphs.files(root);
+
+        assertThrows(
+                FileAlreadyExistsException.class,
+                () ->
+                        writer.writeEdges(
+                                edgeInfo,
+                                BY_SOURCE,
+                                VERTICES,
+                                Arrays.asList(valid(1, 3)).iterator(),
+                                EdgeWriteOptions.defaults()));
+
+        assertEquals(before, TestGraphs.files(root));
+        assertEquals(
+                List.of(List.<Object>of(1L, 2L)),
+                TestGraphs.adjacency(
+                        root.resolve("edge/person_knows_person/ordered_by_source"), 0));
+    }
+
+    @Test
+    public void overwritesWhenAskedAndRefusesAppend() throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        GraphInfo graph = TestGraphs.graph(edgeInfo, root.toUri());
+        GraphWriter overwriting =
+                new GraphWriter(
+                        graph,
+                        root.toUri(),
+                        TestGraphs.STORAGE,
+                        new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                        WriteMode.OVERWRITE);
+        for (long destination : new long[] {2, 3}) {
+            overwriting.writeEdges(
+                    edgeInfo,
+                    BY_SOURCE,
+                    VERTICES,
+                    Arrays.asList(valid(1, destination)).iterator(),
+                    EdgeWriteOptions.defaults());
+        }
+
+        assertEquals(
+                List.of(List.<Object>of(1L, 3L)),
+                TestGraphs.adjacency(
+                        root.resolve("edge/person_knows_person/ordered_by_source"), 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new GraphWriter(
+                                graph,
+                                root.toUri(),
+                                TestGraphs.STORAGE,
+                                new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                                WriteMode.APPEND));
+    }
+}
