@@ -220,7 +220,8 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(pg != nullptr);
 
       // the chunk file also contains "age", which is not in the schema
-      Property new_property("name", large_string());
+      // GraphAr string maps to arrow large_utf8
+      Property new_property("name", string());
       auto new_pg = CreatePropertyGroup({new_property}, pg->GetFileType(),
                                         pg->GetPrefix());
       auto maybe_reader =
