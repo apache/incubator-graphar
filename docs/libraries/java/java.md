@@ -12,8 +12,8 @@ The GraphAr Java library is currently available in two versions:
 
 This version is implemented using FastFFI to bridge Java and C++ code. While functional, this version is no longer being actively updated or maintained.
 
-## 2. Pure Java Version (Under Development)
+## 2. Pure Java SDK
 
-This is the next generation of the GraphAr Java library, being actively developed to provide a pure Java implementation without native dependencies.
+This is the next generation of the GraphAr Java library: a pure Java implementation without native dependencies. It reads vertices, edges and neighbors, writes edge chunks, and stays independent of any one file format and storage through small modules (`graphar-info`, `graphar-storage-*`, `graphar-io-api`, `graphar-io-parquet`, `graphar-core`, `graphar-reader`, `graphar-writer`).
 
-Currently, only the `graphar-info` module has been implemented in pure Java, which provides the ability to parse graph info (schema). Additional modules such as IO and high level API will be provided progressively.
+See [Getting Started with the Java SDK](sdk/getting-started) for the modules, Maven coordinates and examples, and [Getting Started with Info Module](info/getting-started) for metadata.

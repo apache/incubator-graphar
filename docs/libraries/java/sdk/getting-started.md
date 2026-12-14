@@ -1,0 +1,156 @@
+---
+id: getting-started
+title: Getting Started with the Java SDK
+sidebar_position: 1
+---
+
+# Getting Started with the Java SDK
+
+The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a native GraphAr library. It is split into small modules, so an application depends only on what it uses:
+
+| Module | Purpose |
+|---|---|
+| `graphar-info` | Graph, vertex and edge metadata (YAML) |
+| `graphar-storage-api` | URI-backed byte storage contract |
+| `graphar-storage-local` | `file:` storage |
+| `graphar-storage-s3` | S3 storage (optional) |
+| `graphar-io-api` | Format-neutral physical read/write contract |
+| `graphar-io-parquet` | Parquet backend for `graphar-io-api` |
+| `graphar-core` | Chunk and edge-range arithmetic |
+| `graphar-reader` | Vertex, edge and neighbor reads |
+| `graphar-writer` | Edge chunk writes |
+
+All modules require Java 11 or later.
+
+## Get the SDK
+
+Released artifacts are not on Maven Central yet. Snapshots of `main` are published to the ASF snapshot repository:
+
+```xml
+<repositories>
+  <repository>
+    <id>apache-snapshots</id>
+    <url>https://repository.apache.org/content/repositories/snapshots</url>
+    <releases><enabled>false</enabled></releases>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
+</repositories>
+
+<dependencies>
+  <dependency>
+    <groupId>org.apache.graphar</groupId>
+    <artifactId>graphar-reader</artifactId>
+    <version>0.13.0-SNAPSHOT</version>
+  </dependency>
+  <dependency>
+    <groupId>org.apache.graphar</groupId>
+    <artifactId>graphar-io-parquet</artifactId>
+    <version>0.13.0-SNAPSHOT</version>
+  </dependency>
+  <dependency>
+    <groupId>org.apache.graphar</groupId>
+    <artifactId>graphar-storage-local</artifactId>
+    <version>0.13.0-SNAPSHOT</version>
+  </dependency>
+</dependencies>
+```
+
+Add `graphar-writer` to write datasets. To build from source instead, run `mvn install -pl reader,writer,io-parquet,storage-local -am` in `maven-projects`.
+
+## Open a graph
+
+A `GraphReader` combines the metadata loader, a `Storage` for control files and a `PhysicalReader` for data chunks:
+
+```java
+LocalStorage storage = new LocalStorage();
+GraphReader graph =
+        GraphReader.open(
+                Path.of("testing/ldbc_sample/parquet/ldbc_sample.graph.yml").toUri(),
+                new LocalFileSystemStringGraphInfoLoader(),
+                storage,
+                new ParquetPhysicalReader(storage));
+```
+
+## Read vertices
+
+```java
+VertexReader persons = graph.vertex("person");
+long count = persons.vertexCount();
+Map<String, Object> person = persons.properties(297, List.of("firstName", "lastName"));
+
+try (VertexCursor cursor = persons.scan(0, 3, List.of("firstName"))) {
+    while (cursor.next()) {
+        GraphVertex vertex = cursor.vertex();
+        System.out.println(vertex.id() + " " + vertex.property("firstName"));
+    }
+}
+```
+
+A one-vertex read requests a one-row range of the vertex's chunk. A range scan requests only the chunks the range touches. Only the property groups of the selected properties are read.
+
+## Read edges and neighbors
+
+Edges are read through an `ordered_by_source` adjacency list:
+
+```java
+OrderedSourceEdgeReader knows = graph.edge("person", "knows", "person");
+long edges = knows.edgeCount();
+long degree = knows.degree(297);
+
+try (EdgeCursor cursor = knows.neighbors(297)) {
+    while (cursor.next()) {
+        long destination = cursor.edge().destination();
+    }
+}
+
+try (EdgeCursor cursor = knows.scanEdges(List.of("creationDate"))) {
+    while (cursor.next()) {
+        GraphEdge edge = cursor.edge();
+        Object creationDate = edge.properties().get("creationDate");
+    }
+}
+```
+
+The read paths request only what they need:
+- `neighbors` reads the two offsets that bound the vertex, then only that row range of the adjacency chunks.
+- `degree` and `degrees` read offset chunks only.
+- `scanEdges` streams the chunks one at a time.
+
+## Write edges
+
+`GraphWriter` writes one edge type for one ordered layout. It writes:
+- the adjacency chunks;
+- the edge property chunks;
+- the offset chunks;
+- the `edge_count` files;
+- `vertex_count`.
+
+Input does not need to be sorted. Memory is bounded by `EdgeWriteOptions`: records are sorted in runs on local disk and merged. Edges are ordered by `(source, destination)` for `ordered_by_source`.
+
+```java
+GraphWriter writer =
+        new GraphWriter(graph.graphInfo(), output.toUri(), storage, new ParquetPhysicalWriter(storage));
+EdgeWriteStats stats =
+        writer.writeEdges(
+                "person",
+                "knows",
+                "person",
+                AdjListType.ordered_by_source,
+                persons.vertexCount(),
+                records.iterator(),
+                EdgeWriteOptions.defaults());
+```
+
+Each record is an `EdgeRecord(source, destination, properties)`. The writer refuses an existing dataset unless it is created with `WriteMode.OVERWRITE`.
+
+## Coming from the FastFFI library
+
+| FastFFI (`maven-projects/java`) | Pure-Java SDK |
+|---|---|
+| `GraphInfo.load(...)` | `GraphReader.open(...)` or `graphar-info` loaders |
+| `VertexPropertyArrowChunkReader` | `GraphReader.vertex(type).scan(...)` / `properties(...)` |
+| `AdjListArrowChunkReader`, `AdjListOffsetArrowChunkReader` | `OrderedSourceEdgeReader.scanEdges()`, `neighbors(...)`, `degrees(...)` |
+| `AdjListPropertyArrowChunkReader` | `OrderedSourceEdgeReader.scanEdges(properties)`, `edges(id, properties)` |
+| `EdgeChunkWriter` | `GraphWriter.writeEdges(...)` |
+
+The SDK returns plain Java values (`Long`, `String`, `List`, ...) rather than Arrow tables, and has no native dependency.
