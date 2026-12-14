@@ -52,11 +52,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pinned versions cover the documented minimum (12) and every
-        # ARROW_VERSION gate in the sources (15, 21, 24). The full pipeline
-        # (lint, docs, coverage, benchmarks, static build) runs only on "latest".
+        # Pinned versions cover the minimum supported Arrow (13) and both sides
+        # of the ARROW_VERSION gates in the sources (15, 19, 21, 24). The full
+        # pipeline (lint, docs, coverage, benchmarks, static build) runs only
+        # on "latest".
         arrow-version:
-          - "12.0.1-1"
+          - "13.0.0-1"
+          - "14.0.1-1"
+          - "18.1.0-1"
           - "20.0.0-1"
           - "21.0.0-1"
           - "22.0.0-1"
@@ -86,9 +89,11 @@ jobs:
         sudo apt-get install -y /tmp/apache-arrow-apt-source-latest-"$(lsb_release --codename --short)".deb
         sudo apt-get update -y
         if [ "$ARROW_VERSION" = "latest" ]; then
+          # libarrow-s3-dev: since Arrow 26 S3 is a separate module.
           sudo apt install -y libarrow-dev \
                               libarrow-dataset-dev \
                               libarrow-acero-dev \
+                              libarrow-s3-dev \
                               libparquet-dev
         else
           # The dev packages depend on each other with exact (=) version
