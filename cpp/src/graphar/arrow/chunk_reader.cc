@@ -127,6 +127,7 @@ Status CastTableWithSchema(const std::shared_ptr<arrow::Table>& table,
   }
   if (table->schema()->Equals(*schema)) {
     *out_table = table;
+    return Status::OK();
   }
   std::vector<std::shared_ptr<arrow::Field>> fields;
   std::vector<std::shared_ptr<arrow::ChunkedArray>> columns;
@@ -136,26 +137,33 @@ Status CastTableWithSchema(const std::shared_ptr<arrow::Table>& table,
     auto field_name = table_field->name();
 
     auto schema_field = schema->GetFieldByName(field_name);
-    if (table_field->type()->Equals(schema_field->type())) {
+    // columns that are not described by the expected schema are kept as is
+    if (schema_field == nullptr ||
+        table_field->type()->Equals(schema_field->type())) {
       columns.push_back(column);
       fields.push_back(table_field);
       continue;
     }
     auto from_t = table_field->type();
     auto to_t = schema_field->type();
+    bool can_cast = arrow::compute::CanCast(*from_t, *to_t);
+    bool is_string_to_large_string =
+        from_t->Equals(arrow::utf8()) && to_t->Equals(arrow::large_utf8());
+    if (!can_cast && !is_string_to_large_string) {
+      return Status::TypeError("Cannot cast column '", field_name, "' from ",
+                               from_t->ToString(), " to ", to_t->ToString());
+    }
     std::vector<std::shared_ptr<arrow::Array>> chunks;
     // process cast for each chunk
     for (int64_t j = 0; j < column->num_chunks(); ++j) {
       auto chunk = column->chunk(j);
       std::shared_ptr<arrow::Array> out;
-      if (arrow::compute::CanCast(*from_t, *to_t)) {
+      if (can_cast) {
         GAR_RETURN_NOT_OK(GeneralCast(chunk, to_t, &out));
-        chunks.push_back(out);
-      } else if (from_t->Equals(arrow::utf8()) &&
-                 to_t->Equals(arrow::large_utf8())) {
+      } else {
         GAR_RETURN_NOT_OK(CastStringToLargeString(chunk, to_t, &out));
-        chunks.push_back(out);
       }
+      chunks.push_back(out);
     }
     fields.push_back(arrow::field(field_name, to_t));
     columns.push_back(std::make_shared<arrow::ChunkedArray>(chunks, to_t));
