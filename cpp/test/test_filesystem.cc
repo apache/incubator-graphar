@@ -27,10 +27,10 @@
 
 #include "graphar/filesystem.h"
 #include "graphar/fwd.h"
+#include "graphar/types.h"
 #include "graphar/writer_util.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 namespace graphar {
 
@@ -102,17 +102,17 @@ TEST_CASE("TestWriteReportsOutputStreamCloseError") {
   auto table = MakeTable();
 
   SECTION("WriteTableToFile") {
-    auto file_type = GENERATE(FileType::CSV, FileType::PARQUET
+    std::vector<FileType> file_types = {FileType::CSV, FileType::PARQUET};
 #ifdef ARROW_ORC
-                              ,
-                              FileType::ORC
+    file_types.push_back(FileType::ORC);
 #endif
-    );
-    auto st = fs.WriteTableToFile(table, file_type, "dir/chunk0",
-                                  WriterOptions::DefaultWriterOption());
-    INFO(st.message());
-    REQUIRE(!st.ok());
-    REQUIRE(st.message().find("injected close failure") != std::string::npos);
+    for (auto file_type : file_types) {
+      auto st = fs.WriteTableToFile(table, file_type, "dir/chunk0",
+                                    WriterOptions::DefaultWriterOption());
+      INFO(FileTypeToString(file_type) << ": " << st.message());
+      REQUIRE(!st.ok());
+      REQUIRE(st.message().find("injected close failure") != std::string::npos);
+    }
   }
 
   SECTION("WriteLabelTableToFile") {
