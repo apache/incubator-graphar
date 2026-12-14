@@ -22,6 +22,7 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -133,6 +134,78 @@ public final class OrderedSourceEdgeReader {
     }
 
     /**
+     * Returns the out-degree of one source vertex, read from the two offsets that bound it.
+     *
+     * @param sourceId the source vertex ID
+     * @return the number of outgoing edges
+     * @throws IOException if the vertex count file or the offset chunk cannot be read
+     */
+    public long degree(long sourceId) throws IOException {
+        return degrees(sourceId, Math.addExact(sourceId, 1))[0];
+    }
+
+    /**
+     * Returns the out-degrees of the source vertices {@code [begin, endExclusive)}. Only the offset
+     * chunks the range touches are read, each with the row range that bounds the range in it; no
+     * adjacency chunk is read.
+     *
+     * @param begin the first source vertex ID
+     * @param endExclusive the source vertex ID after the last one
+     * @return the out-degree of each vertex, indexed from {@code begin}
+     * @throws IOException if the vertex count file or an offset chunk cannot be read
+     */
+    public long[] degrees(long begin, long endExclusive) throws IOException {
+        if (begin < 0 || endExclusive < begin) {
+            throw new IllegalArgumentException(
+                    "Invalid source vertex range [" + begin + ", " + endExclusive + ").");
+        }
+        long vertexCount = vertexCount();
+        if (endExclusive > vertexCount) {
+            throw new IllegalArgumentException(
+                    "Source vertex range ["
+                            + begin
+                            + ", "
+                            + endExclusive
+                            + ") exceeds the vertex count "
+                            + vertexCount
+                            + ".");
+        }
+        long[] degrees = new long[Math.toIntExact(endExclusive - begin)];
+        long chunkSize = edgeInfo.getSrcChunkSize();
+        long vertex = begin;
+        while (vertex < endExclusive) {
+            OffsetLocation location = resolver.locate(vertex);
+            long chunkEnd =
+                    Math.min(
+                            endExclusive,
+                            Math.multiplyExact(location.vertexChunkIndex() + 1, chunkSize));
+            int vertices = Math.toIntExact(chunkEnd - vertex);
+            long[] offsets =
+                    readOffsets(location, Math.addExact(location.offsetIndex(), vertices + 1));
+            if (offsets.length != vertices + 1) {
+                throw new IllegalArgumentException(
+                        "GraphAr offset chunk "
+                                + location.offsetChunkUri()
+                                + " does not cover source vertices ["
+                                + vertex
+                                + ", "
+                                + chunkEnd
+                                + ").");
+            }
+            for (int index = 0; index < vertices; index++) {
+                long degree = offsets[index + 1] - offsets[index];
+                if (degree < 0) {
+                    throw new IllegalArgumentException(
+                            "GraphAr offsets decrease at source vertex " + (vertex + index) + ".");
+                }
+                degrees[Math.toIntExact(vertex - begin) + index] = degree;
+            }
+            vertex = chunkEnd;
+        }
+        return degrees;
+    }
+
+    /**
      * Opens a cursor over every edge in adjacency order, without edge properties.
      *
      * @return the edge cursor
@@ -173,16 +246,26 @@ public final class OrderedSourceEdgeReader {
     }
 
     private EdgeRange readOffsetPair(OffsetLocation location) throws IOException {
+        long[] pair = readOffsets(location, Math.addExact(location.offsetIndex(), 2));
+        if (pair.length != 2) {
+            throw new IllegalArgumentException(
+                    "Source vertex "
+                            + location.vertexId()
+                            + " has no offset pair in "
+                            + location.offsetChunkUri());
+        }
+        return EdgeRange.fromOffsets(pair[0], pair[1]);
+    }
+
+    private long[] readOffsets(OffsetLocation location, long endExclusive) throws IOException {
         URI uri = DatasetUris.resolve(datasetRoot, location.offsetChunkUri());
+        int expected = Math.toIntExact(endExclusive - location.offsetIndex());
         ReadRequest request =
                 ReadRequest.builder(uri)
                         .projection(Projection.of(ColumnRef.of(OFFSET_COLUMN)))
-                        .rowRange(
-                                new RowRange(
-                                        location.offsetIndex(),
-                                        Math.addExact(location.offsetIndex(), 2)))
+                        .rowRange(new RowRange(location.offsetIndex(), endExclusive))
                         .build();
-        long[] pair = new long[2];
+        long[] offsets = new long[expected];
         int count = 0;
         try (BatchCursor cursor = physicalReader.read(request).cursor()) {
             while (cursor.next()) {
@@ -193,21 +276,17 @@ public final class OrderedSourceEdgeReader {
                         throw new IllegalArgumentException(
                                 "GraphAr offset chunk " + uri + " must hold INT64 offsets.");
                     }
-                    if (count == 2) {
+                    if (count == expected) {
                         throw new IllegalArgumentException(
                                 "GraphAr offset chunk "
                                         + uri
                                         + " returned rows outside its range.");
                     }
-                    pair[count++] = (Long) value;
+                    offsets[count++] = (Long) value;
                 }
             }
         }
-        if (count != 2) {
-            throw new IllegalArgumentException(
-                    "Source vertex " + location.vertexId() + " has no offset pair in " + uri);
-        }
-        return EdgeRange.fromOffsets(pair[0], pair[1]);
+        return count == expected ? offsets : Arrays.copyOf(offsets, count);
     }
 
     private long[] partitionEdgeCounts() throws IOException {
