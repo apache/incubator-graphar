@@ -146,7 +146,7 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
   }
   builder.memory_pool(arrow::default_memory_pool());
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto reader, builder.Build());
-#if defined(ARROW_VERSION) && ARROW_VERSION <= 20000000
+#if defined(ARROW_VERSION) && ARROW_VERSION < 24000000
   std::shared_ptr<arrow::Table> table;
   if (column_indices.empty()) {
     RETURN_NOT_ARROW_OK(reader->ReadTable(&table));
