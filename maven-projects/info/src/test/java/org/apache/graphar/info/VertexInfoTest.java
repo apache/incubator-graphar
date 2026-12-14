@@ -167,4 +167,80 @@ public class VertexInfoTest {
                         "gar/v1");
         Assert.assertFalse(invalidPropertyGroupVertexInfo.isValidated());
     }
+
+    @Test
+    public void repeatedBuildsKeepAddedGroups() {
+        VertexInfo.VertexInfoBuilder builder =
+                VertexInfo.builder()
+                        .type("person")
+                        .baseUri("person/")
+                        .chunkSize(100)
+                        .version("gar/v1")
+                        .addPropertyGroup(TestUtil.pg1)
+                        .addPropertyGroup(TestUtil.pg2);
+        List<PropertyGroup> expected = List.of(TestUtil.pg1, TestUtil.pg2);
+        Assert.assertEquals(expected, builder.build().getPropertyGroups());
+        Assert.assertEquals(expected, builder.build().getPropertyGroups());
+    }
+
+    @Test
+    public void appendMultipleGroupsToExistingGroupsInOrder() {
+        defaultBuilder.addPropertyGroups(List.of(TestUtil.pg1, TestUtil.pg2));
+        List<PropertyGroup> expected = List.of(TestUtil.pg3, TestUtil.pg1, TestUtil.pg2);
+        Assert.assertEquals(expected, defaultBuilder.build().getPropertyGroups());
+        Assert.assertEquals(expected, defaultBuilder.build().getPropertyGroups());
+    }
+
+    @Test
+    public void duplicateAdditionKeepsExistingGroups() {
+        defaultBuilder.addPropertyGroup(TestUtil.pg3);
+        Assert.assertEquals(List.of(TestUtil.pg3), defaultBuilder.build().getPropertyGroups());
+    }
+
+    @Test
+    public void laterAdditionsDoNotChangePreviousBuilds() {
+        VertexInfo first = defaultBuilder.addLabel("customer").build();
+        VertexInfo second =
+                defaultBuilder.addPropertyGroup(TestUtil.pg1).addLabel("supplier").build();
+
+        Assert.assertEquals(List.of(TestUtil.pg3), first.getPropertyGroups());
+        Assert.assertEquals(List.of("customer"), first.getLabels());
+        Assert.assertEquals(List.of(TestUtil.pg3, TestUtil.pg1), second.getPropertyGroups());
+        Assert.assertEquals(List.of("customer", "supplier"), second.getLabels());
+    }
+
+    @Test
+    public void firstLabelCanBeAddedAfterBuild() {
+        VertexInfo first = defaultBuilder.build();
+        VertexInfo second = defaultBuilder.addLabel("customer").build();
+        Assert.assertTrue(first.getLabels().isEmpty());
+        Assert.assertEquals(List.of("customer"), second.getLabels());
+    }
+
+    @Test
+    public void canAppendToLabelsProvidedAsAnImmutableList() {
+        VertexInfo first = defaultBuilder.labels(List.of("customer")).build();
+        VertexInfo second = defaultBuilder.addLabel("supplier").build();
+        Assert.assertEquals(List.of("customer"), first.getLabels());
+        Assert.assertEquals(List.of("customer", "supplier"), second.getLabels());
+    }
+
+    @Test
+    public void omittedPropertyGroupsMatchExplicitEmptyGroups() {
+        VertexInfo.VertexInfoBuilder builder =
+                VertexInfo.builder()
+                        .type("person")
+                        .baseUri("person/")
+                        .chunkSize(100)
+                        .version("gar/v1");
+        VertexInfo omitted = builder.build();
+        VertexInfo explicit = builder.addPropertyGroups(List.of()).build();
+        Assert.assertTrue(omitted.getPropertyGroups().isEmpty());
+        Assert.assertEquals(0, omitted.getPropertyGroupNum());
+        Assert.assertTrue(omitted.isValidated());
+        Assert.assertEquals(explicit.dump(), omitted.dump());
+        Assert.assertEquals(
+                new VertexInfo("person", 100, List.of(), "person/", "gar/v1").dump(),
+                omitted.dump());
+    }
 }

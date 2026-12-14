@@ -91,7 +91,7 @@ public class VertexInfo {
         }
 
         public VertexInfoBuilder labels(List<String> labels) {
-            this.labels = labels;
+            this.labels = labels == null ? null : new ArrayList<>(labels);
             return this;
         }
 
@@ -124,25 +124,28 @@ public class VertexInfo {
             return this;
         }
 
+        private PropertyGroups buildPropertyGroups() {
+            if (propertyGroupsAsListTemp == null) {
+                return propertyGroups == null ? new PropertyGroups(List.of()) : propertyGroups;
+            }
+            if (propertyGroups == null) {
+                return new PropertyGroups(propertyGroupsAsListTemp);
+            }
+
+            PropertyGroups result = propertyGroups;
+            for (PropertyGroup group : propertyGroupsAsListTemp) {
+                result = result.addPropertyGroupAsNew(group).orElse(result);
+            }
+            return result;
+        }
+
+        /**
+         * Builds a new VertexInfo from the current configuration. This builder can be reused. Later
+         * changes to the builder do not affect previously built instances.
+         */
         public VertexInfo build() {
             if (type == null || type.isEmpty()) {
                 throw new IllegalArgumentException("Type cannot be null or empty");
-            }
-
-            if (labels == null) {
-                labels = Collections.emptyList();
-            }
-
-            if (propertyGroups == null && propertyGroupsAsListTemp != null) {
-                propertyGroups = new PropertyGroups(propertyGroupsAsListTemp);
-            } else if (propertyGroupsAsListTemp != null) {
-                propertyGroups =
-                        propertyGroupsAsListTemp.stream()
-                                .map(propertyGroups::addPropertyGroupAsNew)
-                                .filter(Optional::isPresent)
-                                .map(Optional::get)
-                                .reduce((first, second) -> second)
-                                .orElse(new PropertyGroups(new ArrayList<>()));
             }
 
             if (chunkSize < 0) {
@@ -159,8 +162,9 @@ public class VertexInfo {
     private VertexInfo(VertexInfoBuilder builder) {
         this.type = builder.type;
         this.chunkSize = builder.chunkSize;
-        this.labels = builder.labels;
-        this.propertyGroups = builder.propertyGroups;
+        this.labels =
+                builder.labels == null ? Collections.emptyList() : List.copyOf(builder.labels);
+        this.propertyGroups = builder.buildPropertyGroups();
         this.baseUri = builder.baseUri;
         this.version = builder.version;
     }
