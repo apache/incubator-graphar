@@ -717,7 +717,7 @@ TEST_CASE_METHOD(GlobalFixture, "GraphInfo") {
     auto dump_result = graph_info->Dump();
     REQUIRE(dump_result.status().ok());
     std::string expected = R"(edges: 
-  - person_knows_person.edge.yaml
+  - person_knows_person.edge.yml
 extra_info: 
   - key: category
     value: test graph
@@ -725,7 +725,7 @@ name: test_graph
 prefix: test_graph/
 version: gar/v1
 vertices: 
-  - test_vertex.vertex.yaml
+  - test_vertex.vertex.yml
 )";
     REQUIRE(dump_result.value() == expected);
     auto graph_info_empty_version =

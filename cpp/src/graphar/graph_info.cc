@@ -1447,14 +1447,14 @@ Result<std::string> GraphInfo::Dump() const {
     for (const auto& vertex : GetVertexInfos()) {
       node["vertices"].PushBack();
       node["vertices"][node["vertices"].Size() - 1] =
-          vertex->GetType() + ".vertex.yaml";
+          vertex->GetType() + ".vertex.yml";
     }
     for (const auto& edge : GetEdgeInfos()) {
       node["edges"].PushBack();
       node["edges"][node["edges"].Size() - 1] =
           ConcatEdgeTriple(edge->GetSrcType(), edge->GetEdgeType(),
                            edge->GetDstType()) +
-          ".edge.yaml";
+          ".edge.yml";
     }
     if (impl_->labels_.size() > 0) {
       node["labels"];
