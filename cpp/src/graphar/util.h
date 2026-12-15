@@ -170,6 +170,20 @@ using FloatArray = Array<float>;
 using DoubleArray = Array<double>;
 using StringArray = Array<std::string_view>;
 
+/**
+ * @brief Initialize Arrow compute kernels exactly once (thread-safe).
+ *
+ * The result of the first initialization is cached and returned on all
+ * subsequent calls.
+ */
+Status EnsureComputeInitialized();
+
+/**
+ * @brief Initialize Arrow compute kernels and Arrow Dataset internals exactly
+ * once (thread-safe).
+ */
+Status EnsureDatasetInitialized();
+
 }  // namespace graphar
 
 namespace graphar::util {

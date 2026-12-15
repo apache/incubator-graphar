@@ -941,6 +941,70 @@ version: gar/v1
     std::cout << maybe_edge_info.status().message() << std::endl;
   }
 
+  SECTION("VertexInfo::Load with unsupported data type") {
+    std::string yaml = R"(type: person
+chunk_size: 100
+prefix: vertex/person/
+property_groups:
+  - file_type: parquet
+    properties:
+      - name: id
+        data_type: int64
+        is_primary: true
+        is_nullable: false
+      - name: dates
+        data_type: list<date>
+        is_primary: false
+        is_nullable: true
+version: gar/v1
+)";
+    auto maybe_vertex_info = VertexInfo::Load(yaml);
+    REQUIRE(maybe_vertex_info.has_error());
+    REQUIRE(maybe_vertex_info.status().code() == StatusCode::kInvalid);
+  }
+
+  SECTION("VertexInfo::Load with unsupported file type") {
+    std::string yaml = R"(type: person
+chunk_size: 100
+property_groups:
+  - file_type: xlsx
+    properties:
+      - name: id
+        data_type: int64
+        is_primary: true
+version: gar/v1
+)";
+    auto maybe_vertex_info = VertexInfo::Load(yaml);
+    REQUIRE(maybe_vertex_info.has_error());
+    REQUIRE(maybe_vertex_info.status().code() == StatusCode::kInvalid);
+  }
+
+  SECTION("EdgeInfo::Load with unsupported data type") {
+    std::string yaml = R"(src_type: person
+edge_type: knows
+dst_type: person
+chunk_size: 1024
+src_chunk_size: 100
+dst_chunk_size: 100
+directed: false
+adj_lists:
+  - ordered: false
+    aligned_by: src
+    file_type: parquet
+property_groups:
+  - file_type: parquet
+    properties:
+      - name: creationDate
+        data_type: list<date>
+        is_primary: false
+        is_nullable: true
+version: gar/v1
+)";
+    auto maybe_edge_info = EdgeInfo::Load(yaml);
+    REQUIRE(maybe_edge_info.has_error());
+    REQUIRE(maybe_edge_info.status().code() == StatusCode::kInvalid);
+  }
+
   SECTION("GraphInfo::Load") {
     auto maybe_graph_info = GraphInfo::Load(graph_info_yaml, "/");
     std::cout << maybe_graph_info.status().message() << std::endl;

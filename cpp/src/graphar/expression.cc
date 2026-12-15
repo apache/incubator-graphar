@@ -20,19 +20,9 @@
 #include "graphar/expression.h"
 #include "arrow/util/config.h"
 #include "graphar/result.h"
+#include "graphar/util.h"
 
 namespace graphar {
-
-Status EnsureComputeInitialized() {
-  static bool initialized = false;
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    RETURN_NOT_ARROW_OK(arrow::compute::Initialize());
-#endif
-    initialized = true;
-  }
-  return Status::OK();
-}
 
 Result<ArrowExpression> ExpressionProperty::Evaluate() {
   GAR_RETURN_NOT_OK(EnsureComputeInitialized());

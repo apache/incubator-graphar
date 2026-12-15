@@ -22,8 +22,38 @@
 
 #include "arrow/api.h"
 #include "arrow/array/concatenate.h"
+#include "arrow/compute/api.h"
+#include "arrow/dataset/plan.h"
+#include "arrow/util/config.h"
 
 #include "graphar/util.h"
+
+namespace graphar {
+
+Status EnsureComputeInitialized() {
+  // function-local static initialization is thread-safe since C++11
+  static const Status init_status = []() -> Status {
+#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
+    auto st = arrow::compute::Initialize();
+    if (!st.ok()) {
+      return Status::ArrowError(st.ToString());
+    }
+#endif
+    return Status::OK();
+  }();
+  return init_status;
+}
+
+Status EnsureDatasetInitialized() {
+  static const Status init_status = []() -> Status {
+    GAR_RETURN_NOT_OK(EnsureComputeInitialized());
+    arrow::dataset::internal::Initialize();
+    return Status::OK();
+  }();
+  return init_status;
+}
+
+}  // namespace graphar
 
 namespace graphar::util {
 
