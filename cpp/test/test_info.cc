@@ -73,6 +73,23 @@ TEST_CASE_METHOD(GlobalFixture, "Property") {
   REQUIRE(p0.is_nullable == false);
   REQUIRE(p1.is_primary == false);
   REQUIRE(p1.is_nullable == true);
+
+  SECTION("Equality compares data types by value") {
+    Property list0("l", list(int64()), false);
+    Property list1("l", list(int64()), false);
+    REQUIRE(list0.type.get() != list1.type.get());
+    REQUIRE(list0 == list1);
+    REQUIRE(PropertyGroup({list0}, FileType::PARQUET) ==
+            PropertyGroup({list1}, FileType::PARQUET));
+
+    Property list_of_int32("l", list(int32()), false);
+    REQUIRE(!(list0 == list_of_int32));
+
+    Property untyped0("u", nullptr, false);
+    Property untyped1("u", nullptr, false);
+    REQUIRE(untyped0 == untyped1);
+    REQUIRE(!(untyped0 == Property("u", int64(), false)));
+  }
 }
 
 TEST_CASE_METHOD(GlobalFixture, "PropertyGroup") {
