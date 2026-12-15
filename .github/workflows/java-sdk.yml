@@ -30,6 +30,7 @@ on:
       - 'maven-projects/io-parquet/**'
       - 'maven-projects/core/**'
       - 'maven-projects/reader/**'
+      - 'maven-projects/validator/**'
       - 'maven-projects/writer/**'
       - '.github/workflows/java-sdk.yml'
   pull_request:
@@ -44,6 +45,7 @@ on:
       - 'maven-projects/io-parquet/**'
       - 'maven-projects/core/**'
       - 'maven-projects/reader/**'
+      - 'maven-projects/validator/**'
       - 'maven-projects/writer/**'
       - '.github/workflows/java-sdk.yml'
 
@@ -55,7 +57,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      SDK_MODULES: storage-api,storage-local,io-api,io-parquet,storage-s3,core,reader,writer
+      SDK_MODULES: storage-api,storage-local,io-api,io-parquet,storage-s3,core,reader,writer,validator
     steps:
       - uses: actions/checkout@v7
         with:

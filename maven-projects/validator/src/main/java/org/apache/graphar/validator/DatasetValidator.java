@@ -1,0 +1,679 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.graphar.validator;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.LongFunction;
+import org.apache.graphar.core.ChunkMath;
+import org.apache.graphar.info.EdgeInfo;
+import org.apache.graphar.info.GraphInfo;
+import org.apache.graphar.info.Property;
+import org.apache.graphar.info.PropertyGroup;
+import org.apache.graphar.info.VertexInfo;
+import org.apache.graphar.info.loader.GraphInfoLoader;
+import org.apache.graphar.info.type.AdjListType;
+import org.apache.graphar.info.type.Cardinality;
+import org.apache.graphar.info.type.DataType;
+import org.apache.graphar.info.type.FileType;
+import org.apache.graphar.io.BatchCursor;
+import org.apache.graphar.io.ColumnType;
+import org.apache.graphar.io.Field;
+import org.apache.graphar.io.PhysicalReader;
+import org.apache.graphar.io.ReadRequest;
+import org.apache.graphar.io.RecordBatch;
+import org.apache.graphar.io.Schema;
+import org.apache.graphar.storage.InputFile;
+import org.apache.graphar.storage.SeekableInput;
+import org.apache.graphar.storage.Storage;
+
+/**
+ * Checks a GraphAr dataset on storage against its own metadata.
+ *
+ * <p>Every file the metadata addresses is looked up, every control file is decoded, and every data
+ * chunk is streamed once through the {@link PhysicalReader}. The validator never throws for a
+ * defective dataset: each violation becomes a located {@link ValidationIssue} in the returned
+ * {@link ValidationReport}.
+ */
+public final class DatasetValidator {
+    private static final String VERTEX_INDEX_COLUMN = "_graphArVertexIndex";
+    private static final String OFFSET_COLUMN = "_graphArOffset";
+    private static final String SOURCE_COLUMN = "_graphArSrcIndex";
+    private static final String DESTINATION_COLUMN = "_graphArDstIndex";
+    private static final String MISSING = "Metadata-addressable GraphAr file is missing.";
+
+    private final Storage storage;
+    private final PhysicalReader physicalReader;
+    private final Set<FileType> readableFileTypes;
+
+    /**
+     * Creates a validator that reads Parquet files.
+     *
+     * @param storage the storage that holds the dataset
+     * @param physicalReader the reader that decodes the data chunks
+     */
+    public DatasetValidator(Storage storage, PhysicalReader physicalReader) {
+        this(storage, physicalReader, Set.of(FileType.PARQUET));
+    }
+
+    /**
+     * Creates a validator for the given file types.
+     *
+     * @param storage the storage that holds the dataset
+     * @param physicalReader the reader that decodes the data chunks
+     * @param readableFileTypes the file types {@code physicalReader} can decode; metadata that
+     *     declares any other type is reported instead of read
+     */
+    public DatasetValidator(
+            Storage storage, PhysicalReader physicalReader, Set<FileType> readableFileTypes) {
+        this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
+        this.physicalReader =
+                Objects.requireNonNull(physicalReader, "Physical reader cannot be null.");
+        this.readableFileTypes =
+                Set.copyOf(
+                        Objects.requireNonNull(
+                                readableFileTypes, "Readable file types cannot be null."));
+    }
+
+    /**
+     * Loads the graph metadata and validates the dataset that sits next to it.
+     *
+     * @param graphYamlUri the absolute URI of the graph YAML; the dataset root is its directory
+     * @param loader the loader that reads the metadata files
+     * @return the report; metadata that cannot be loaded is reported as {@link
+     *     ValidationIssue.Kind#METADATA_UNREADABLE}
+     */
+    public ValidationReport validate(URI graphYamlUri, GraphInfoLoader loader) {
+        Objects.requireNonNull(graphYamlUri, "Graph YAML URI cannot be null.");
+        Objects.requireNonNull(loader, "Loader cannot be null.");
+        GraphInfo graphInfo;
+        try {
+            graphInfo = loader.loadGraphInfo(graphYamlUri);
+        } catch (IOException | RuntimeException exception) {
+            ValidationReport.Collector report = new ValidationReport.Collector();
+            report.add(ValidationIssue.Kind.METADATA_UNREADABLE, graphYamlUri, describe(exception));
+            return report.build();
+        }
+        return validate(graphInfo, graphYamlUri.resolve("."));
+    }
+
+    /**
+     * Validates a dataset whose metadata is already loaded.
+     *
+     * @param graphInfo the metadata the dataset must satisfy
+     * @param datasetRoot the absolute URI that the metadata paths are relative to
+     * @return the report of all findings
+     */
+    public ValidationReport validate(GraphInfo graphInfo, URI datasetRoot) {
+        Objects.requireNonNull(graphInfo, "Graph info cannot be null.");
+        Objects.requireNonNull(datasetRoot, "Dataset root cannot be null.");
+        ValidationReport.Collector report = new ValidationReport.Collector();
+        URI root = directory(datasetRoot);
+        Map<String, Long> vertexCounts = new HashMap<>();
+        for (VertexInfo vertex : graphInfo.getVertexInfos()) {
+            Long count = validateVertex(vertex, root, report);
+            if (count != null) {
+                vertexCounts.put(vertex.getType(), count);
+            }
+        }
+        for (EdgeInfo edge : graphInfo.getEdgeInfos()) {
+            validateEdge(edge, root, vertexCounts, report);
+        }
+        return report.build();
+    }
+
+    private Long validateVertex(VertexInfo vertex, URI root, ValidationReport.Collector report) {
+        Long count = readControl(absolute(root, vertex.getVerticesNumFileUri()), report);
+        for (PropertyGroup group : vertex.getPropertyGroups()) {
+            URI groupUri = absolute(root, vertex.getPropertyGroupUri(group));
+            Schema schema = propertySchema(group, groupUri, report);
+            if (count == null
+                    || schema == null
+                    || !readable(group.getFileType(), groupUri, report)) {
+                continue;
+            }
+            List<Field> fields = new ArrayList<>();
+            fields.add(new Field(VERTEX_INDEX_COLUMN, ColumnType.of(ColumnType.Kind.INT64), false));
+            fields.addAll(schema.fields());
+            validateChunks(
+                    count,
+                    vertex.getChunkSize(),
+                    index -> absolute(root, vertex.getPropertyGroupChunkUri(group, index)),
+                    new Schema(fields),
+                    new VertexIndexCheck(vertex.getChunkSize(), report),
+                    report);
+        }
+        return count;
+    }
+
+    private void validateEdge(
+            EdgeInfo edge,
+            URI root,
+            Map<String, Long> vertexCounts,
+            ValidationReport.Collector report) {
+        for (AdjListType layout : edge.getAdjacentLists().keySet()) {
+            boolean alignedBySource = layout.getAlignedBy().equals("src");
+            long chunkSize = alignedBySource ? edge.getSrcChunkSize() : edge.getDstChunkSize();
+            Long typeCount =
+                    vertexCounts.get(alignedBySource ? edge.getSrcType() : edge.getDstType());
+            URI vertexControl = absolute(root, edge.getVerticesNumFileUri(layout));
+            Long layoutCount = readControl(vertexControl, report);
+            if (typeCount != null && layoutCount != null && !typeCount.equals(layoutCount)) {
+                report.add(
+                        ValidationIssue.Kind.VERTEX_COUNT_MISMATCH,
+                        vertexControl,
+                        "Layout vertex_count "
+                                + layoutCount
+                                + " differs from the vertex_count "
+                                + typeCount
+                                + " of its aligned vertex type.");
+            }
+            Long alignedCount = layoutCount != null ? layoutCount : typeCount;
+            if (alignedCount == null) {
+                continue;
+            }
+            long partitions = ChunkMath.chunkCount(alignedCount, chunkSize);
+            for (long part = 0; part < partitions; part++) {
+                validatePartition(
+                        edge,
+                        layout,
+                        part,
+                        chunkSize,
+                        alignedCount,
+                        vertexCounts.get(edge.getSrcType()),
+                        vertexCounts.get(edge.getDstType()),
+                        root,
+                        report);
+            }
+            probeExtra(
+                    absolute(root, edge.getEdgesNumFileUri(layout, partitions)),
+                    "edge_count" + partitions,
+                    report);
+        }
+    }
+
+    private void validatePartition(
+            EdgeInfo edge,
+            AdjListType layout,
+            long part,
+            long chunkSize,
+            long alignedCount,
+            Long sourceCount,
+            Long destinationCount,
+            URI root,
+            ValidationReport.Collector report) {
+        Long edgeCount = readControl(absolute(root, edge.getEdgesNumFileUri(layout, part)), report);
+        if (edgeCount == null) {
+            return;
+        }
+        URI adjacencyUri = absolute(root, edge.getAdjacentListUri(layout));
+        boolean adjacencyReadable =
+                readable(edge.getAdjacentLists().get(layout).getFileType(), adjacencyUri, report);
+        if (adjacencyReadable) {
+            validateChunks(
+                    edgeCount,
+                    edge.getChunkSize(),
+                    index -> absolute(root, edge.getAdjacentListChunkUri(layout, part, index)),
+                    new Schema(
+                            List.of(
+                                    new Field(
+                                            SOURCE_COLUMN,
+                                            ColumnType.of(ColumnType.Kind.INT64),
+                                            false),
+                                    new Field(
+                                            DESTINATION_COLUMN,
+                                            ColumnType.of(ColumnType.Kind.INT64),
+                                            false))),
+                    new TopologyCheck(
+                            layout, part, chunkSize, sourceCount, destinationCount, report),
+                    report);
+        }
+        for (PropertyGroup group : edge.getPropertyGroups()) {
+            URI groupUri = absolute(root, edge.getPropertyGroupUri(group, layout));
+            Schema schema = propertySchema(group, groupUri, report);
+            if (schema != null && readable(group.getFileType(), groupUri, report)) {
+                validateChunks(
+                        edgeCount,
+                        edge.getChunkSize(),
+                        index ->
+                                absolute(
+                                        root,
+                                        edge.getPropertyGroupChunkUri(group, layout, part, index)),
+                        schema,
+                        null,
+                        report);
+            }
+        }
+        if (adjacencyReadable) {
+            validateOffsets(
+                    absolute(root, edge.getOffsetChunkUri(layout, part)),
+                    layout,
+                    Math.min(chunkSize, alignedCount - part * chunkSize),
+                    edgeCount,
+                    report);
+        }
+    }
+
+    private void validateOffsets(
+            URI uri,
+            AdjListType layout,
+            long partitionVertices,
+            long edgeCount,
+            ValidationReport.Collector report) {
+        boolean present = exists(uri, report);
+        if (!layout.isOrdered()) {
+            if (present) {
+                report.add(
+                        ValidationIssue.Kind.UNEXPECTED_OFFSET_FILE,
+                        uri,
+                        "An unordered adjacency list must not publish offsets.");
+            }
+            return;
+        }
+        if (!present) {
+            report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
+            return;
+        }
+        OffsetCheck check = new OffsetCheck(edgeCount, report);
+        Schema schema =
+                new Schema(
+                        List.of(
+                                new Field(
+                                        OFFSET_COLUMN,
+                                        ColumnType.of(ColumnType.Kind.INT64),
+                                        false)));
+        long rows = scan(uri, schema, check, report);
+        if (rows >= 0 && rows != partitionVertices + 1) {
+            report.add(
+                    ValidationIssue.Kind.ROW_COUNT_MISMATCH,
+                    uri,
+                    "Offsets hold "
+                            + rows
+                            + " rows, expected the partition vertex count plus one: "
+                            + (partitionVertices + 1));
+        }
+        if (rows >= 0) {
+            check.finish(uri);
+        }
+    }
+
+    private void validateChunks(
+            long totalRows,
+            long chunkSize,
+            LongFunction<URI> chunkUri,
+            Schema expected,
+            RowCheck rowCheck,
+            ValidationReport.Collector report) {
+        long chunks = ChunkMath.chunkCount(totalRows, chunkSize);
+        for (long chunk = 0; chunk < chunks; chunk++) {
+            URI uri = chunkUri.apply(chunk);
+            if (!exists(uri, report)) {
+                report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
+                continue;
+            }
+            long expectedRows = Math.min(chunkSize, totalRows - chunk * chunkSize);
+            if (rowCheck != null) {
+                rowCheck.startChunk(chunk);
+            }
+            long rows = scan(uri, expected, rowCheck, report);
+            if (rows >= 0 && rows != expectedRows) {
+                report.add(
+                        ValidationIssue.Kind.ROW_COUNT_MISMATCH,
+                        uri,
+                        "Chunk holds " + rows + " rows, expected " + expectedRows + ".");
+            }
+        }
+        probeExtra(chunkUri.apply(chunks), "chunk" + chunks, report);
+    }
+
+    private void probeExtra(URI uri, String name, ValidationReport.Collector report) {
+        if (exists(uri, report)) {
+            report.add(
+                    ValidationIssue.Kind.EXTRA_CHUNK,
+                    uri,
+                    name + " exists beyond the chunks the declared counts imply.");
+        }
+    }
+
+    private long scan(
+            URI uri, Schema expected, RowCheck rowCheck, ValidationReport.Collector report) {
+        long rows = 0;
+        try (BatchCursor cursor = physicalReader.read(ReadRequest.builder(uri).build()).cursor()) {
+            boolean schemaMatches = true;
+            boolean first = true;
+            while (cursor.next()) {
+                RecordBatch batch = cursor.batch();
+                if (first && !sameSchema(expected, batch.schema())) {
+                    schemaMatches = false;
+                    report.add(
+                            ValidationIssue.Kind.SCHEMA_MISMATCH,
+                            uri,
+                            "Physical columns "
+                                    + describe(batch.schema())
+                                    + " differ from the metadata columns "
+                                    + describe(expected)
+                                    + ".");
+                }
+                first = false;
+                if (rowCheck != null && schemaMatches) {
+                    for (int row = 0; row < batch.rowCount(); row++) {
+                        rowCheck.check(batch, row, uri);
+                    }
+                }
+                rows = Math.addExact(rows, batch.rowCount());
+            }
+        } catch (IOException | RuntimeException exception) {
+            report.add(ValidationIssue.Kind.UNREADABLE_CHUNK, uri, describe(exception));
+            return -1;
+        }
+        report.fileChecked();
+        report.rowsChecked(rows);
+        return rows;
+    }
+
+    private Long readControl(URI uri, ValidationReport.Collector report) {
+        if (!exists(uri, report)) {
+            report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
+            return null;
+        }
+        try {
+            InputFile file = storage.inputFile(uri);
+            if (file.size() != Long.BYTES) {
+                report.add(
+                        ValidationIssue.Kind.CONTROL_FILE_INVALID,
+                        uri,
+                        "A control file holds exactly one INT64, found " + file.size() + " bytes.");
+                return null;
+            }
+            ByteBuffer bytes = ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            try (SeekableInput input = file.open()) {
+                input.readFully(bytes);
+            }
+            long value = bytes.flip().getLong();
+            if (value < 0) {
+                report.add(
+                        ValidationIssue.Kind.CONTROL_FILE_INVALID,
+                        uri,
+                        "A control value must be non-negative, found " + value + ".");
+                return null;
+            }
+            report.fileChecked();
+            return value;
+        } catch (IOException | RuntimeException exception) {
+            report.add(ValidationIssue.Kind.CONTROL_FILE_INVALID, uri, describe(exception));
+            return null;
+        }
+    }
+
+    private boolean exists(URI uri, ValidationReport.Collector report) {
+        try {
+            return storage.exists(uri);
+        } catch (IOException | RuntimeException exception) {
+            report.add(ValidationIssue.Kind.STORAGE_FAILURE, uri, describe(exception));
+            return false;
+        }
+    }
+
+    private boolean readable(FileType fileType, URI location, ValidationReport.Collector report) {
+        if (readableFileTypes.contains(fileType)) {
+            return true;
+        }
+        report.add(
+                ValidationIssue.Kind.UNSUPPORTED_FILE_TYPE,
+                location,
+                "File type " + fileType + " is not among the readable types " + readableFileTypes);
+        return false;
+    }
+
+    private static Schema propertySchema(
+            PropertyGroup group, URI location, ValidationReport.Collector report) {
+        List<Field> fields = new ArrayList<>();
+        for (Property property : group) {
+            ColumnType type = columnType(property.getDataType());
+            if (type == null) {
+                report.add(
+                        ValidationIssue.Kind.UNSUPPORTED_PROPERTY_TYPE,
+                        location,
+                        "Property " + property.getName() + " has type " + property.getDataType());
+                return null;
+            }
+            if (property.getCardinality() != Cardinality.SINGLE
+                    && type.kind() != ColumnType.Kind.LIST) {
+                type = ColumnType.listOf(type);
+            }
+            fields.add(new Field(property.getName(), type, property.isNullable()));
+        }
+        return new Schema(fields);
+    }
+
+    private static ColumnType columnType(DataType dataType) {
+        if (dataType.isList()) {
+            ColumnType element = columnType(dataType.getValueType());
+            return element == null ? null : ColumnType.listOf(element);
+        }
+        if (dataType.equals(DataType.BOOL)) return ColumnType.of(ColumnType.Kind.BOOLEAN);
+        if (dataType.equals(DataType.INT32)) return ColumnType.of(ColumnType.Kind.INT32);
+        if (dataType.equals(DataType.INT64)) return ColumnType.of(ColumnType.Kind.INT64);
+        if (dataType.equals(DataType.FLOAT)) return ColumnType.of(ColumnType.Kind.FLOAT32);
+        if (dataType.equals(DataType.DOUBLE)) return ColumnType.of(ColumnType.Kind.FLOAT64);
+        if (dataType.equals(DataType.STRING)) return ColumnType.of(ColumnType.Kind.STRING);
+        if (dataType.equals(DataType.DATE)) return ColumnType.of(ColumnType.Kind.DATE);
+        if (dataType.equals(DataType.TIMESTAMP)) {
+            return ColumnType.of(ColumnType.Kind.TIMESTAMP_MILLIS);
+        }
+        return null;
+    }
+
+    private static boolean sameSchema(Schema expected, Schema actual) {
+        List<Field> left = expected.fields();
+        List<Field> right = actual.fields();
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int index = 0; index < left.size(); index++) {
+            if (!left.get(index).name().equals(right.get(index).name())
+                    || !sameType(left.get(index).type(), right.get(index).type())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameType(ColumnType expected, ColumnType actual) {
+        if (expected.kind() != actual.kind()) {
+            return false;
+        }
+        if (expected.elementType().isPresent() && actual.elementType().isPresent()) {
+            return sameType(expected.elementType().get(), actual.elementType().get());
+        }
+        return expected.equals(actual);
+    }
+
+    private static String describe(Schema schema) {
+        List<String> columns = new ArrayList<>();
+        for (Field field : schema.fields()) {
+            columns.add(field.name() + ":" + field.type().kind());
+        }
+        return columns.toString();
+    }
+
+    private static String describe(Exception exception) {
+        return exception.getMessage() == null
+                ? exception.getClass().getSimpleName()
+                : exception.getMessage();
+    }
+
+    private static URI directory(URI uri) {
+        return URI.create(uri.toString().endsWith("/") ? uri.toString() : uri + "/");
+    }
+
+    private static URI absolute(URI root, URI uri) {
+        return uri.isAbsolute() ? uri : root.resolve(uri);
+    }
+
+    private abstract static class RowCheck {
+        void startChunk(long chunk) {}
+
+        abstract void check(RecordBatch batch, int row, URI uri);
+    }
+
+    private static final class VertexIndexCheck extends RowCheck {
+        private final long chunkSize;
+        private final ValidationReport.Collector report;
+        private long next;
+
+        private VertexIndexCheck(long chunkSize, ValidationReport.Collector report) {
+            this.chunkSize = chunkSize;
+            this.report = report;
+        }
+
+        @Override
+        void startChunk(long chunk) {
+            next = chunk * chunkSize;
+        }
+
+        @Override
+        void check(RecordBatch batch, int row, URI uri) {
+            Object value = batch.column(0).getObject(row);
+            if (!Long.valueOf(next).equals(value)) {
+                report.add(
+                        ValidationIssue.Kind.VERTEX_INDEX_MISMATCH,
+                        uri,
+                        VERTEX_INDEX_COLUMN + " is " + value + ", expected " + next + ".");
+            }
+            next++;
+        }
+    }
+
+    private static final class TopologyCheck extends RowCheck {
+        private final AdjListType layout;
+        private final long part;
+        private final long partitionSize;
+        private final Long sourceCount;
+        private final Long destinationCount;
+        private final ValidationReport.Collector report;
+        private long previousAligned = -1;
+
+        private TopologyCheck(
+                AdjListType layout,
+                long part,
+                long partitionSize,
+                Long sourceCount,
+                Long destinationCount,
+                ValidationReport.Collector report) {
+            this.layout = layout;
+            this.part = part;
+            this.partitionSize = partitionSize;
+            this.sourceCount = sourceCount;
+            this.destinationCount = destinationCount;
+            this.report = report;
+        }
+
+        @Override
+        void check(RecordBatch batch, int row, URI uri) {
+            Object source = batch.column(0).getObject(row);
+            Object destination = batch.column(1).getObject(row);
+            if (!(source instanceof Long) || !(destination instanceof Long)) {
+                report.add(
+                        ValidationIssue.Kind.VERTEX_ID_OUT_OF_RANGE,
+                        uri,
+                        "Adjacency rows must hold non-null INT64 vertex ids.");
+                return;
+            }
+            long src = (Long) source;
+            long dst = (Long) destination;
+            if (outOfRange(src, sourceCount) || outOfRange(dst, destinationCount)) {
+                report.add(
+                        ValidationIssue.Kind.VERTEX_ID_OUT_OF_RANGE,
+                        uri,
+                        "Edge " + src + " -> " + dst + " references a vertex outside its type.");
+                return;
+            }
+            long aligned = layout.getAlignedBy().equals("src") ? src : dst;
+            if (ChunkMath.chunkIndex(aligned, partitionSize) != part) {
+                report.add(
+                        ValidationIssue.Kind.ADJACENCY_MISPLACED,
+                        uri,
+                        "Vertex " + aligned + " does not belong to partition " + part + ".");
+            }
+            if (layout.isOrdered() && aligned < previousAligned) {
+                report.add(
+                        ValidationIssue.Kind.ADJACENCY_NOT_ORDERED,
+                        uri,
+                        "Vertex " + aligned + " follows " + previousAligned + ".");
+            }
+            previousAligned = aligned;
+        }
+
+        private static boolean outOfRange(long id, Long count) {
+            return id < 0 || (count != null && id >= count);
+        }
+    }
+
+    private static final class OffsetCheck extends RowCheck {
+        private final long edgeCount;
+        private final ValidationReport.Collector report;
+        private long rows;
+        private long previous;
+
+        private OffsetCheck(long edgeCount, ValidationReport.Collector report) {
+            this.edgeCount = edgeCount;
+            this.report = report;
+        }
+
+        @Override
+        void check(RecordBatch batch, int row, URI uri) {
+            Object value = batch.column(0).getObject(row);
+            if (!(value instanceof Long)) {
+                report.add(
+                        ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
+                        uri,
+                        "Offsets must be non-null INT64 values.");
+                return;
+            }
+            long offset = (Long) value;
+            if (rows == 0 ? offset != 0 : offset < previous) {
+                report.add(
+                        ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
+                        uri,
+                        "Offset " + offset + " must start at zero and never decrease.");
+            }
+            previous = offset;
+            rows++;
+        }
+
+        private void finish(URI uri) {
+            if (rows > 0 && previous != edgeCount) {
+                report.add(
+                        ValidationIssue.Kind.OFFSET_EDGE_COUNT_MISMATCH,
+                        uri,
+                        "Last offset " + previous + " differs from the edge count " + edgeCount);
+            }
+        }
+    }
+}

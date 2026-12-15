@@ -98,6 +98,7 @@
         <module>core</module>
         <module>reader</module>
         <module>writer</module>
+        <module>validator</module>
     </modules>
 
     <build>
