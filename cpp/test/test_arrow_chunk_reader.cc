@@ -212,6 +212,55 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
               arrow::Type::INT32);
     }
 
+    SECTION("CastDataType with column not in schema") {
+      std::string prefix = test_data_dir + "/modern_graph/";
+      auto fs = FileSystemFromUriOrPath(prefix).value();
+      auto yaml_content =
+          fs->ReadFileToValue<std::string>(prefix + "person.vertex.yml")
+              .value();
+      auto vertex_info = VertexInfo::Load(yaml_content).value();
+      auto pg = vertex_info->GetPropertyGroup("name");
+      REQUIRE(pg != nullptr);
+
+      // the chunk file also contains "age", which is not in the schema
+      // GraphAr string maps to arrow large_utf8
+      Property new_property("name", string());
+      auto new_pg = CreatePropertyGroup({new_property}, pg->GetFileType(),
+                                        pg->GetPrefix());
+      auto maybe_reader =
+          VertexPropertyArrowChunkReader::Make(vertex_info, new_pg, prefix);
+      REQUIRE(maybe_reader.status().ok());
+      auto result = maybe_reader.value()->GetChunk(GetChunkVersion::V1);
+      REQUIRE(!result.has_error());
+      auto table = result.value();
+      REQUIRE(table->schema()->GetFieldByName("name")->type()->id() ==
+              arrow::Type::LARGE_STRING);
+      REQUIRE(table->schema()->GetFieldByName("age") != nullptr);
+    }
+
+    SECTION("CastDataType with uncastable column") {
+      std::string prefix = test_data_dir + "/modern_graph/";
+      auto fs = FileSystemFromUriOrPath(prefix).value();
+      auto yaml_content =
+          fs->ReadFileToValue<std::string>(prefix + "person.vertex.yml")
+              .value();
+      auto vertex_info = VertexInfo::Load(yaml_content).value();
+      auto pg = vertex_info->GetPropertyGroup("name");
+      REQUIRE(pg != nullptr);
+
+      // string can not be cast to list<string>
+      Property new_property("name", string(), false, true, Cardinality::LIST);
+      Property age_property("age", int64());
+      auto new_pg = CreatePropertyGroup({new_property, age_property},
+                                        pg->GetFileType(), pg->GetPrefix());
+      auto maybe_reader =
+          VertexPropertyArrowChunkReader::Make(vertex_info, new_pg, prefix);
+      REQUIRE(maybe_reader.status().ok());
+      auto result = maybe_reader.value()->GetChunk(GetChunkVersion::V1);
+      REQUIRE(result.has_error());
+      REQUIRE(result.status().IsTypeError());
+    }
+
     SECTION("PropertyPushDown") {
       std::string filter_property = "gender";
       auto filter_pg = graph_info->GetVertexInfo(src_type)->GetPropertyGroup(
