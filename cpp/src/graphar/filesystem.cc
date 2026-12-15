@@ -314,6 +314,9 @@ Status FileSystem::WriteTableToFile(
     return Status::Invalid(
         "Unsupported file type: ", FileTypeToString(file_type), " for wrting.");
   }
+  // close the stream explicitly to surface errors, e.g., the completion of a
+  // multipart upload on object stores, which the destructor would swallow
+  RETURN_NOT_ARROW_OK(output_stream->Close());
   return Status::OK();
 }
 
@@ -332,6 +335,7 @@ Status FileSystem::WriteLabelTableToFile(
   RETURN_NOT_ARROW_OK(parquet::arrow::WriteTable(
       *table, arrow::default_memory_pool(), output_stream, row_group_size,
       builder.build(), parquet::default_arrow_writer_properties()));
+  RETURN_NOT_ARROW_OK(output_stream->Close());
   return Status::OK();
 }
 
