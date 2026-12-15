@@ -821,9 +821,13 @@ AdjListOffsetArrowChunkReader::GetChunk() {
     std::string path = prefix_ + chunk_file_path;
     auto file_type = edge_info_->GetAdjacentList(adj_list_type_)->GetFileType();
     GAR_ASSIGN_OR_RAISE(chunk_table_, fs_->ReadFileToTable(path, file_type));
+    // The offset file may be read as several chunks (e.g., a Parquet file with
+    // several row groups), combine them once to return a contiguous array.
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(chunk_table_,
+                                         chunk_table_->CombineChunks());
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
-  return chunk_table_->Slice(row_offset)->column(0)->chunk(0);
+  return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {

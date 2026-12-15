@@ -32,6 +32,7 @@
 #include "graphar/graph_info.h"
 #include "graphar/reader_util.h"
 #include "graphar/types.h"
+#include "graphar/util.h"
 
 namespace graphar::util {
 
@@ -118,8 +119,17 @@ Result<std::pair<IdType, IdType>> GetAdjListOffsetOfVertex(
   auto file_type = adjacent_list->GetFileType();
   std::string path = out_prefix + offset_file_path;
   GAR_ASSIGN_OR_RAISE(auto table, fs->ReadFileToTable(path, file_type));
-  auto array = std::static_pointer_cast<arrow::Int64Array>(
-      table->column(0)->Slice(offset_in_file, 2)->chunk(0));
+  if (offset_in_file + 2 > table->num_rows()) {
+    return Status::IndexError("The offset of vertex ", vid,
+                              " is out of range of the offset file ", path,
+                              " with ", table->num_rows(), " rows.");
+  }
+  // The column may consist of several chunks (e.g., a Parquet file with
+  // several row groups) and the two values may lie in different chunks.
+  GAR_ASSIGN_OR_RAISE(
+      auto combined,
+      util::CombineChunkedArray(table->column(0)->Slice(offset_in_file, 2)));
+  auto array = std::static_pointer_cast<arrow::Int64Array>(combined);
   return std::make_pair(static_cast<IdType>(array->Value(0)),
                         static_cast<IdType>(array->Value(1)));
 }

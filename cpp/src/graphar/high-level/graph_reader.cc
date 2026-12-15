@@ -28,6 +28,7 @@
 #include "graphar/convert_to_arrow_type.h"
 #include "graphar/label.h"
 #include "graphar/types.h"
+#include "graphar/util.h"
 
 namespace graphar {
 
@@ -90,14 +91,19 @@ Vertex::Vertex(IdType id,
     for (int i = 0; i < schema->num_fields(); ++i) {
       auto field = chunk_table->field(i);
       if (field->type()->id() == arrow::Type::LIST) {
-        auto list_array = std::dynamic_pointer_cast<arrow::ListArray>(
-            chunk_table->column(i)->chunk(0));
+        GAR_ASSIGN_OR_RAISE_ERROR(
+            auto first_value,
+            util::GetFirstValueAsArray(chunk_table->column(i)));
+        auto list_array =
+            std::dynamic_pointer_cast<arrow::ListArray>(first_value);
         list_properties_[field->name()] = list_array->value_slice(0);
       } else {
         auto type = DataType::ArrowDataTypeToDataType(field->type());
-        GAR_RAISE_ERROR_NOT_OK(TryToCastToAny(type,
-                                              chunk_table->column(i)->chunk(0),
-                                              properties_[field->name()]));
+        GAR_ASSIGN_OR_RAISE_ERROR(
+            auto first_value,
+            util::GetFirstValueAsArray(chunk_table->column(i)));
+        GAR_RAISE_ERROR_NOT_OK(
+            TryToCastToAny(type, first_value, properties_[field->name()]));
       }
     }
   }
@@ -293,7 +299,9 @@ Result<std::vector<IdType>> VerticesCollection::filter(
         // TODO(elssky): record indices
         int kVertexIndexCol = filter_table->schema()->GetFieldIndex(
             GeneralParams::kVertexIndexCol);
-        auto column_array = filter_table->column(kVertexIndexCol)->chunk(0);
+        GAR_ASSIGN_OR_RAISE(
+            auto column_array,
+            util::CombineChunkedArray(filter_table->column(kVertexIndexCol)));
         auto int64_array =
             std::static_pointer_cast<arrow::Int64Array>(column_array);
         for (int64_t i = 0; i < int64_array->length(); ++i) {
@@ -316,7 +324,9 @@ Result<std::vector<IdType>> VerticesCollection::filter(
         // TODO(elssky): record indices
         int kVertexIndexCol = filter_table->schema()->GetFieldIndex(
             GeneralParams::kVertexIndexCol);
-        auto column_array = filter_table->column(kVertexIndexCol)->chunk(0);
+        GAR_ASSIGN_OR_RAISE(
+            auto column_array,
+            util::CombineChunkedArray(filter_table->column(kVertexIndexCol)));
         auto int64_array =
             std::static_pointer_cast<arrow::Int64Array>(column_array);
         for (int64_t i = 0; i < int64_array->length(); ++i) {
@@ -574,12 +584,14 @@ Edge::Edge(
   // get the first row of table
   GAR_ASSIGN_OR_RAISE_ERROR(auto adj_list_chunk_table,
                             adj_list_reader.GetChunk());
-  src_id_ = std::dynamic_pointer_cast<arrow::Int64Array>(
-                adj_list_chunk_table->column(0)->chunk(0))
-                ->GetView(0);
-  dst_id_ = std::dynamic_pointer_cast<arrow::Int64Array>(
-                adj_list_chunk_table->column(1)->chunk(0))
-                ->GetView(0);
+  GAR_ASSIGN_OR_RAISE_ERROR(
+      auto src_array,
+      util::GetFirstValueAsArray(adj_list_chunk_table->column(0)));
+  GAR_ASSIGN_OR_RAISE_ERROR(
+      auto dst_array,
+      util::GetFirstValueAsArray(adj_list_chunk_table->column(1)));
+  src_id_ = std::dynamic_pointer_cast<arrow::Int64Array>(src_array)->GetView(0);
+  dst_id_ = std::dynamic_pointer_cast<arrow::Int64Array>(dst_array)->GetView(0);
   for (auto& reader : property_readers) {
     // get the first row of table
     GAR_ASSIGN_OR_RAISE_ERROR(auto chunk_table, reader.GetChunk());
@@ -587,14 +599,19 @@ Edge::Edge(
     for (int i = 0; i < schema->num_fields(); ++i) {
       auto field = chunk_table->field(i);
       if (field->type()->id() == arrow::Type::LIST) {
-        auto list_array = std::dynamic_pointer_cast<arrow::ListArray>(
-            chunk_table->column(i)->chunk(0));
+        GAR_ASSIGN_OR_RAISE_ERROR(
+            auto first_value,
+            util::GetFirstValueAsArray(chunk_table->column(i)));
+        auto list_array =
+            std::dynamic_pointer_cast<arrow::ListArray>(first_value);
         list_properties_[field->name()] = list_array->value_slice(0);
       } else {
         auto type = DataType::ArrowDataTypeToDataType(field->type());
-        GAR_RAISE_ERROR_NOT_OK(TryToCastToAny(type,
-                                              chunk_table->column(i)->chunk(0),
-                                              properties_[field->name()]));
+        GAR_ASSIGN_OR_RAISE_ERROR(
+            auto first_value,
+            util::GetFirstValueAsArray(chunk_table->column(i)));
+        GAR_RAISE_ERROR_NOT_OK(
+            TryToCastToAny(type, first_value, properties_[field->name()]));
       }
     }
   }
@@ -699,17 +716,17 @@ INSTANTIATE_PROPERTY(const std::string&)
 IdType EdgeIter::source() {
   adj_list_reader_.seek(cur_offset_);
   GAR_ASSIGN_OR_RAISE_ERROR(auto chunk, adj_list_reader_.GetChunk());
-  auto src_column = chunk->column(0);
-  return std::dynamic_pointer_cast<arrow::Int64Array>(src_column->chunk(0))
-      ->GetView(0);
+  GAR_ASSIGN_OR_RAISE_ERROR(auto array,
+                            util::GetFirstValueAsArray(chunk->column(0)));
+  return std::dynamic_pointer_cast<arrow::Int64Array>(array)->GetView(0);
 }
 
 IdType EdgeIter::destination() {
   adj_list_reader_.seek(cur_offset_);
   GAR_ASSIGN_OR_RAISE_ERROR(auto chunk, adj_list_reader_.GetChunk());
-  auto src_column = chunk->column(1);
-  return std::dynamic_pointer_cast<arrow::Int64Array>(src_column->chunk(0))
-      ->GetView(0);
+  GAR_ASSIGN_OR_RAISE_ERROR(auto array,
+                            util::GetFirstValueAsArray(chunk->column(1)));
+  return std::dynamic_pointer_cast<arrow::Int64Array>(array)->GetView(0);
 }
 
 bool EdgeIter::first_src(const EdgeIter& from, IdType id) {
