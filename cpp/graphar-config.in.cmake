@@ -24,6 +24,20 @@
 #  GRAPHAR_LIBRARIES           - libraries to link against
 
 set(GRAPHAR_HOME "${CMAKE_CURRENT_LIST_DIR}/../../..")
+
+# graphar's exported targets reference the Arrow targets as usage requirements.
+if(NOT @BUILD_ARROW_FROM_SOURCE@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(Arrow)
+  find_dependency(Parquet)
+  find_dependency(ArrowDataset)
+  find_dependency(ArrowAcero)
+  # Since Arrow 26.0.0 the S3 filesystem is a separate ArrowS3 module.
+  if("@ArrowS3_FOUND@")
+    find_dependency(ArrowS3)
+  endif()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/graphar-targets.cmake")
 
 set(GRAPHAR_LIBRARIES graphar)
