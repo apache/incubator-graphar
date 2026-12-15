@@ -198,6 +198,11 @@ jobs:
           # removed here and Arrow is built from source in the next step (with
           # ARROW_ORC), exactly like the python.yml CI workflow does.
           brew uninstall apache-arrow || true
+          # CMake 4.5 fails to configure the Boost 1.88 bundled by Arrow 24
+          # (boost/libs/locale source_group error), so pin the last working
+          # CMake, exactly like the python.yml CI workflow does.
+          pip install "cmake==4.4.5"
+          cmake --version | grep -q "cmake version 4.4.5"
           echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/arrow-dist" >> "$GITHUB_ENV"
 
       - name: Cache Arrow build (macOS)
@@ -337,7 +342,7 @@ jobs:
           mkdir -p python/dist
           find dist -name "*" -type f -exec mv {} python/dist/ \;
       - name: Publish to Test PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           packages-dir: python/dist/
@@ -361,6 +366,6 @@ jobs:
           mkdir -p python/dist
           find dist -name "*" -type f -exec mv {} python/dist/ \;
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/2473ec6c6aa87f38946284d51289219fd0b87264
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: python/dist/
