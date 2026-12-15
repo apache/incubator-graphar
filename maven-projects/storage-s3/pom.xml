@@ -26,12 +26,11 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>graphar-root</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>graphar-storage-s3</artifactId>
     <packaging>jar</packaging>
-    <version>${graphar.version}</version>
     <name>graphar-storage-s3</name>
     <properties>
         <maven.compiler.source>11</maven.compiler.source>
