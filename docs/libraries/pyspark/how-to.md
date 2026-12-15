@@ -8,7 +8,7 @@ sidebar_position: 1
 ## GraphAr PySpark
 
 ``graphar_pyspark`` is implemented as bindings to GraphAr spark scala
-library. You should have ``graphar-0.1.0-SNAPSHOT.jar`` in your
+library. You should have ``graphar-x.x.x-SNAPSHOT-shaded.jar`` in your
 Apache Spark JVM classpath. Otherwise you will get an exception. To
 add it specify ``config("spark.jars", "path-to-graphar-jar")`` when
 you create a SparkSession:
@@ -21,7 +21,7 @@ spark = (
     .builder
     .master("local[1]")
     .appName("graphar-local-tests")
-    .config("spark.jars", "../../spark/graphar/target/graphar-0.1.0-SNAPSHOT.jar")
+    .config("spark.jars", "maven-projects/spark/graphar/target/graphar-0.13.0-SNAPSHOT-shaded.jar")
     .config("spark.log.level", "INFO")
     .getOrCreate()
 )
@@ -158,10 +158,12 @@ PySpark. ``GraphInfo``, ``VertexInfo`` and ``EdgeInfo`` can be also
 initialized by reading from YAML-files:
 
 ```python
-modern_graph_v_person = VertexInfo.load_vertex_info("../../testing/modern_graph/person.vertex.yml")
-modern_graph_e_person_person = EdgeInfo.load_edge_info("../../testing/modern_graph/person_knows_person.edge.yml")
-modern_graph = GraphInfo.load_graph_info("../../testing/modern_graph/modern_graph.graph.yml")
+modern_graph_v_person = VertexInfo.load_vertex_info("testing/modern_graph/person.vertex.yml")
+modern_graph_e_person_person = EdgeInfo.load_edge_info("testing/modern_graph/person_knows_person.edge.yml")
+modern_graph = GraphInfo.load_graph_info("testing/modern_graph/modern_graph.graph.yml")
 ```
+
+The paths above are relative to the repository root.
 
 After that you can work with such an objects like regular python
 objects:
