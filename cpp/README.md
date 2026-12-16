@@ -114,19 +114,20 @@ After building, you can run the unit tests with:
 
 ```bash
 git submodule update --init --recursive  # download the testing data
-GAR_TEST_DATA=${PWD}/testing ctest
+cd build_debug
+GAR_TEST_DATA=${PWD}/../../testing ctest
 ```
 
 Build with examples, you should build the project with `BUILD_EXAMPLES` option(examples are built by default with presets), then run:
 
 ```bash
-GAR_TEST_DATA=${PWD}/testing ./bgl_example  # run the BGL example
+GAR_TEST_DATA=${PWD}/../../testing ./examples/bgl_example  # run the BGL example
 ```
 
 Build with benchmarks, you should build the project with `BUILD_BENCHMARKS` option(benchmarks are built by default with presets), then run:
 
 ```bash
-GAR_TEST_DATA=${PWD}/testing ./graph_info_benchmark  # run the graph info benchmark
+GAR_TEST_DATA=${PWD}/../../testing ./benchmarks/graph_info_benchmark  # run the graph info benchmark
 ```
 
 Extra Build Options:

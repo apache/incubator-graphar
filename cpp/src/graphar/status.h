@@ -42,11 +42,12 @@
   } while (false)
 
 /** @brief Propagate any non-successful Arrow Status to the caller. */
-#define RETURN_NOT_ARROW_OK(status)                            \
-  do {                                                         \
-    if (GAR_PREDICT_FALSE(!status.ok())) {                     \
-      return ::graphar::Status::ArrowError(status.ToString()); \
-    }                                                          \
+#define RETURN_NOT_ARROW_OK(status)                               \
+  do {                                                            \
+    auto __arrow_s = (status);                                    \
+    if (GAR_PREDICT_FALSE(!__arrow_s.ok())) {                     \
+      return ::graphar::Status::ArrowError(__arrow_s.ToString()); \
+    }                                                             \
   } while (false)
 
 #define GAR_RAISE_ERROR_IF_(condition, status, _) \
