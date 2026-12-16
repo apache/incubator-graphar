@@ -254,7 +254,7 @@ function(graphar_create_merged_static_lib output_target)
   endif()
 
   set(output_lib_path
-      ${BUILD_OUTPUT_ROOT_DIRECTORY}${CMAKE_STATIC_LIBRARY_PREFIX}${ARG_NAME}${CMAKE_STATIC_LIBRARY_SUFFIX}
+      ${CMAKE_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}${ARG_NAME}${CMAKE_STATIC_LIBRARY_SUFFIX}
   )
 
   set(all_library_paths $<TARGET_FILE:${ARG_ROOT}>)
@@ -350,7 +350,8 @@ else()
     message(FATAL_ERROR "apache-arrow is required, please install it and retry")
   endif()
   if(${Arrow_VERSION} VERSION_LESS "13.0.0")
-    message(FATAL_ERROR "apache-arrow >= 13.0.0 is required, but ${Arrow_VERSION} is found")
+    message(FATAL_ERROR "apache-arrow >= 13.0.0 is required, but ${Arrow_VERSION} is found"
+    )
   endif()
   find_package(ArrowDataset QUIET)
   if(NOT ${ArrowDataset_FOUND})
