@@ -728,7 +728,12 @@ class EdgeChunkWriter {
   static std::string getSortColumnName(AdjListType adj_list_type);
 
   /**
-   * @brief Sort a table according to a specific column.
+   * @brief Sort an edge table by one endpoint, then by the other one.
+   *
+   * The sort is stable: edges with the same endpoints keep their input order,
+   * so tables that hold the same edges in the same order are sorted alike. If
+   * the table does not have the column of the other endpoint, only the given
+   * column is used.
    *
    * @param input_table The table to sort.
    * @param column_name The column that is used to sort.
