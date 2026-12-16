@@ -58,6 +58,11 @@ jobs:
 
         git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
+    - name: Install CMake below 4.5 (apache/arrow#55710)
+      run: |
+        pipx install 'cmake<4.5'
+        cmake --version
+
     - name: CMake-debug
       run: |
         mkdir build-debug
