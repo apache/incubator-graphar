@@ -92,6 +92,14 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      - id: spotless-java-sdk
+        name: Spotless java-sdk
+        entry: bash -c 'cd maven-projects && mvn -pl core,io-api,io-parquet,reader,storage-api,storage-local,storage-s3,validator,writer spotless:apply'
+        language: system
+        files: ^maven-projects/(core|io-api|io-parquet|reader|storage-api|storage-local|storage-s3|validator|writer)/
+        pass_filenames: false
+        require_serial: true
+
       - id: spotless-java-ffi
         name: Spotless java-ffi
         entry: bash -c 'cd maven-projects/java && mvn spotless:apply'
