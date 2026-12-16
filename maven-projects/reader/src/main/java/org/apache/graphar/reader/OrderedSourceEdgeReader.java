@@ -24,8 +24,12 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import org.apache.graphar.core.ChunkMath;
 import org.apache.graphar.core.ChunkRange;
 import org.apache.graphar.core.EdgeRange;
@@ -134,6 +138,65 @@ public final class OrderedSourceEdgeReader {
     }
 
     /**
+     * Reads the destinations of many source vertices at once, sharing physical requests between
+     * vertices of the same chunk.
+     *
+     * <p>Request policy: the vertices are grouped by vertex chunk. Each touched chunk costs one
+     * offset request, which covers the rows from the first to the last requested vertex of that
+     * chunk, so offsets of unrequested vertices in between are read as well. The adjacency range of
+     * each vertex comes from those offsets; ranges that touch (the end of one is the start of the
+     * next) are merged, and a merged range is requested once per edge chunk it spans, with only the
+     * destination column. Ranges separated by the edges of an unrequested vertex are never merged,
+     * so no adjacency row of an unrequested vertex is read and none has to be dropped.
+     *
+     * <p>The result iterates in the order of first occurrence in {@code sourceIds}. A source that
+     * appears several times is read once and appears once. A source without outgoing edges is
+     * present with an empty list. Each list holds the destinations in adjacency order, exactly as
+     * {@link #neighbors(long)} returns them. The map and its lists are mutable copies owned by the
+     * caller.
+     *
+     * @param sourceIds the source vertex IDs; may be empty
+     * @return the destinations of each distinct source
+     * @throws IllegalArgumentException if an ID is {@code null}, negative or not below the source
+     *     vertex count; this is checked before any offset or adjacency chunk is read
+     * @throws IOException if the vertex count file, an offset chunk or an adjacency chunk cannot be
+     *     read
+     */
+    public Map<Long, List<Long>> neighbors(Collection<Long> sourceIds) throws IOException {
+        Objects.requireNonNull(sourceIds, "Source IDs cannot be null.");
+        Map<Long, List<Long>> result = new LinkedHashMap<>();
+        for (Long sourceId : sourceIds) {
+            if (sourceId == null || sourceId < 0) {
+                throw new IllegalArgumentException("Invalid source vertex ID: " + sourceId);
+            }
+            result.put(sourceId, new ArrayList<>());
+        }
+        if (result.isEmpty()) {
+            return result;
+        }
+        long vertexCount = vertexCount();
+        long chunkSize = edgeInfo.getSrcChunkSize();
+        Map<Long, TreeSet<Long>> byChunk = new TreeMap<>();
+        for (Long sourceId : result.keySet()) {
+            if (sourceId >= vertexCount) {
+                throw new IllegalArgumentException(
+                        "Source vertex "
+                                + sourceId
+                                + " is not below the vertex count "
+                                + vertexCount
+                                + ".");
+            }
+            byChunk.computeIfAbsent(
+                            ChunkMath.chunkIndex(sourceId, chunkSize), chunk -> new TreeSet<>())
+                    .add(sourceId);
+        }
+        for (Map.Entry<Long, TreeSet<Long>> chunk : byChunk.entrySet()) {
+            readChunkNeighbors(chunk.getKey(), new ArrayList<>(chunk.getValue()), result);
+        }
+        return result;
+    }
+
+    /**
      * Returns the out-degree of one source vertex, read from the two offsets that bound it.
      *
      * @param sourceId the source vertex ID
@@ -232,6 +295,90 @@ public final class OrderedSourceEdgeReader {
             addSegments(segments, partition, EdgeRange.fromOffsets(0, counts[partition]));
         }
         return new EdgeCursor(edgeInfo, datasetRoot, physicalReader, segments, null, selections);
+    }
+
+    private void readChunkNeighbors(long partition, List<Long> sorted, Map<Long, List<Long>> result)
+            throws IOException {
+        long first = sorted.get(0);
+        OffsetLocation location = resolver.locate(first);
+        int span = Math.toIntExact(sorted.get(sorted.size() - 1) - first);
+        long[] offsets = readOffsets(location, Math.addExact(location.offsetIndex(), span + 2L));
+        if (offsets.length != span + 2) {
+            throw new IllegalArgumentException(
+                    "GraphAr offset chunk "
+                            + location.offsetChunkUri()
+                            + " does not cover source vertices ["
+                            + first
+                            + ", "
+                            + (first + span + 1)
+                            + ").");
+        }
+        List<Long> run = new ArrayList<>();
+        long runEnd = -1;
+        for (long vertex : sorted) {
+            int index = Math.toIntExact(vertex - first);
+            EdgeRange range = EdgeRange.fromOffsets(offsets[index], offsets[index + 1]);
+            if (range.isEmpty()) {
+                continue;
+            }
+            if (!run.isEmpty() && range.begin() != runEnd) {
+                readRun(partition, run, offsets, first, result);
+                run.clear();
+            }
+            run.add(vertex);
+            runEnd = range.end();
+        }
+        if (!run.isEmpty()) {
+            readRun(partition, run, offsets, first, result);
+        }
+    }
+
+    private void readRun(
+            long partition,
+            List<Long> run,
+            long[] offsets,
+            long firstVertex,
+            Map<Long, List<Long>> result)
+            throws IOException {
+        int firstIndex = Math.toIntExact(run.get(0) - firstVertex);
+        int lastIndex = Math.toIntExact(run.get(run.size() - 1) - firstVertex);
+        List<EdgeCursor.Segment> segments = new ArrayList<>();
+        addSegments(
+                segments,
+                partition,
+                EdgeRange.fromOffsets(offsets[firstIndex], offsets[lastIndex + 1]));
+        int member = 0;
+        long remaining = degreeOf(run.get(0), firstVertex, offsets);
+        try (EdgeCursor cursor =
+                new EdgeCursor(
+                        edgeInfo, datasetRoot, physicalReader, segments, run.get(0), List.of())) {
+            while (cursor.next()) {
+                while (remaining == 0 && member + 1 < run.size()) {
+                    remaining = degreeOf(run.get(++member), firstVertex, offsets);
+                }
+                if (remaining == 0) {
+                    throw new IllegalArgumentException(
+                            "GraphAr adjacency chunks returned more rows than the offsets of "
+                                    + "source vertices "
+                                    + run
+                                    + " allow.");
+                }
+                result.get(run.get(member)).add(cursor.edge().destination());
+                remaining--;
+            }
+        }
+        if (remaining != 0 || member + 1 != run.size()) {
+            throw new IllegalArgumentException(
+                    "GraphAr adjacency chunks returned fewer rows than the offsets of source "
+                            + "vertices "
+                            + run
+                            + " require.");
+        }
+    }
+
+    private static long degreeOf(long vertex, long firstVertex, long[] offsets) {
+        int index = Math.toIntExact(vertex - firstVertex);
+        return offsets[index + 1] - offsets[index];
     }
 
     private void addSegments(List<EdgeCursor.Segment> segments, long partition, EdgeRange range) {
