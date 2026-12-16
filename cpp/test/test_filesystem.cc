@@ -123,4 +123,32 @@ TEST_CASE("TestWriteReportsOutputStreamCloseError") {
   }
 }
 
+TEST_CASE("TestReadFileToValueRejectsTruncatedFile") {
+  auto mock_fs = std::make_shared<arrow::fs::internal::MockFileSystem>(
+      arrow::fs::TimePoint(arrow::fs::TimePoint::duration(0)));
+  FileSystem fs(mock_fs);
+
+  SECTION("Complete file") {
+    IdType value = 42;
+    REQUIRE(fs.WriteValueToFile<IdType>(value, "dir/full_count").ok());
+    auto maybe_value = fs.ReadFileToValue<IdType>("dir/full_count");
+    REQUIRE(maybe_value.status().ok());
+    REQUIRE(maybe_value.value() == 42);
+  }
+
+  SECTION("Truncated file") {
+    REQUIRE(fs.WriteValueToFile<std::string>("abc", "dir/short_count").ok());
+    auto maybe_value = fs.ReadFileToValue<IdType>("dir/short_count");
+    REQUIRE(maybe_value.has_error());
+    REQUIRE(maybe_value.status().code() == StatusCode::kIOError);
+  }
+
+  SECTION("Empty file") {
+    REQUIRE(fs.WriteValueToFile<std::string>("", "dir/empty_count").ok());
+    auto maybe_value = fs.ReadFileToValue<IdType>("dir/empty_count");
+    REQUIRE(maybe_value.has_error());
+    REQUIRE(maybe_value.status().code() == StatusCode::kIOError);
+  }
+}
+
 }  // namespace graphar

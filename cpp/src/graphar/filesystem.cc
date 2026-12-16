@@ -95,27 +95,6 @@ static Status CastToLargeOffsetArray(
 namespace graphar {
 namespace ds = arrow::dataset;
 
-namespace {
-Status EnsureDatasetScannerInitialized() {
-  static bool initialized = false;
-  static Status init_status = Status::OK();
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    auto st = arrow::compute::Initialize();
-    if (!st.ok()) {
-      init_status = Status::ArrowError(st.ToString());
-    } else {
-      arrow::dataset::internal::Initialize();
-    }
-#else
-    arrow::dataset::internal::Initialize();
-#endif
-    initialized = true;
-  }
-  return init_status;
-}
-}  // namespace
-
 std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
     const FileType type) const {
   switch (type) {
@@ -137,7 +116,7 @@ std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
     const std::vector<int>& column_indices) const noexcept {
-  GAR_RETURN_NOT_OK(EnsureDatasetScannerInitialized());
+  GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   parquet::arrow::FileReaderBuilder builder;
   auto open_file_status = builder.OpenFile(path);
   if (!open_file_status.ok()) {
@@ -168,7 +147,7 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
     const util::FilterOptions& options) const noexcept {
-  GAR_RETURN_NOT_OK(EnsureDatasetScannerInitialized());
+  GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
       auto factory, arrow::dataset::FileSystemDatasetFactory::Make(
@@ -234,7 +213,10 @@ Result<T> FileSystem::ReadFileToValue(const std::string& path) const noexcept {
                                        arrow_fs_->OpenInputStream(path));
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto bytes,
                                        input->Read(sizeof(T), &ret));
-  ARROW_UNUSED(bytes);
+  if (bytes != static_cast<int64_t>(sizeof(T))) {
+    return Status::IOError("Failed to read ", sizeof(T), " bytes from file '",
+                           path, "': only ", bytes, " bytes were read");
+  }
   return ret;
 }
 

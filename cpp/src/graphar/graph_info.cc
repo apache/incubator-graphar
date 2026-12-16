@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <exception>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -449,8 +450,9 @@ std::shared_ptr<VertexInfo> CreateVertexInfo(
                                       prefix, version);
 }
 
-Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
-    std::shared_ptr<Yaml> yaml) {
+namespace {
+Result<std::shared_ptr<VertexInfo>> LoadVertexInfoImpl(
+    const std::shared_ptr<Yaml>& yaml) {
   if (yaml == nullptr) {
     return Status::Invalid("yaml shared pointer is nullptr");
   }
@@ -509,6 +511,18 @@ Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
   }
   return std::make_shared<VertexInfo>(type, chunk_size, property_groups, labels,
                                       prefix, version);
+}
+}  // namespace
+
+Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
+    std::shared_ptr<Yaml> yaml) {
+  // StringToFileType, DataType::TypeNameToDataType, etc. report errors by
+  // throwing; convert them into a Status at the Load boundary.
+  try {
+    return LoadVertexInfoImpl(yaml);
+  } catch (const std::exception& e) {
+    return Status::Invalid("Failed to load VertexInfo: ", e.what());
+  }
 }
 
 Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(const std::string& input) {
@@ -955,7 +969,9 @@ std::shared_ptr<EdgeInfo> CreateEdgeInfo(
       directed, adjacent_lists, property_groups, prefix, version);
 }
 
-Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
+namespace {
+Result<std::shared_ptr<EdgeInfo>> LoadEdgeInfoImpl(
+    const std::shared_ptr<Yaml>& yaml) {
   if (yaml == nullptr) {
     return Status::Invalid("yaml shared pointer is nullptr.");
   }
@@ -1034,6 +1050,17 @@ Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
   return std::make_shared<EdgeInfo>(
       src_type, edge_type, dst_type, chunk_size, src_chunk_size, dst_chunk_size,
       directed, adjacent_lists, property_groups, prefix, version);
+}
+}  // namespace
+
+Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
+  // StringToFileType, DataType::TypeNameToDataType, etc. report errors by
+  // throwing; convert them into a Status at the Load boundary.
+  try {
+    return LoadEdgeInfoImpl(yaml);
+  } catch (const std::exception& e) {
+    return Status::Invalid("Failed to load EdgeInfo: ", e.what());
+  }
 }
 
 Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(const std::string& input) {

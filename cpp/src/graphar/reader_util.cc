@@ -47,13 +47,7 @@ namespace graphar::util {
 Status CheckFilterOptions(
     const FilterOptions& filter_options,
     const std::shared_ptr<PropertyGroup>& property_group) noexcept {
-  static bool initialized = false;
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    RETURN_NOT_ARROW_OK(arrow::compute::Initialize());
-#endif
-    initialized = true;
-  }
+  GAR_RETURN_NOT_OK(EnsureComputeInitialized());
   if (filter_options.filter) {
     GAR_ASSIGN_OR_RAISE(auto filter, filter_options.filter->Evaluate());
     for (const auto& field : arrow::compute::FieldsInExpression(filter)) {
