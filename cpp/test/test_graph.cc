@@ -17,10 +17,14 @@
  * under the License.
  */
 
+#include <filesystem>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 #include "./util.h"
 #include "graphar/api/high_level_reader.h"
+#include "graphar/api/high_level_writer.h"
 #include "graphar/expression.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -457,5 +461,58 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       REQUIRE(!has_company.value());
     }
   }
+}
+
+TEST_CASE("EdgeIteratorFullLastChunk") {
+  const std::string prefix = "/tmp/edge_iterator_full_last_chunk/";
+  std::filesystem::remove_all(prefix);
+  const IdType chunk_size = 2, vertex_chunk_size = 2, vertex_num = 6;
+  auto version = InfoVersion::Parse("gar/v1").value();
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", chunk_size, vertex_chunk_size,
+      vertex_chunk_size, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET)},
+      {CreatePropertyGroup({Property("weight", int64())}, FileType::PARQUET)},
+      "edge/person_knows_person/", version);
+  auto vertex_info = CreateVertexInfo(
+      "person", vertex_chunk_size,
+      {CreatePropertyGroup({Property("id", int64(), true, false)},
+                           FileType::PARQUET)},
+      {}, "vertex/person/", version);
+  auto graph_info = CreateGraphInfo("full_last_chunk", {vertex_info},
+                                    {edge_info}, {}, prefix, version);
+
+  std::vector<std::pair<IdType, IdType>> expected;
+  SECTION("partitions of one and two full chunks before a partial one") {
+    expected = {{0, 1}, {1, 2}, {2, 0}, {2, 1}, {3, 0}, {3, 5}, {4, 3}};
+  }
+  SECTION("the last partition ends with a full chunk") {
+    expected = {{0, 1}, {2, 0}, {3, 1}, {4, 3}, {5, 0}};
+  }
+
+  auto builder =
+      builder::EdgesBuilder::Make(edge_info, prefix,
+                                  AdjListType::ordered_by_source, vertex_num)
+          .value();
+  for (const auto& [source, destination] : expected) {
+    builder::Edge edge(source, destination);
+    edge.AddProperty("weight", static_cast<int64_t>(source * 10 + destination));
+    REQUIRE(builder->AddEdge(edge).ok());
+  }
+  REQUIRE(builder->Dump().ok());
+
+  auto edges = EdgesCollection::Make(graph_info, "person", "knows", "person",
+                                     AdjListType::ordered_by_source)
+                   .value();
+  REQUIRE(edges->size() == expected.size());
+  std::vector<std::pair<IdType, IdType>> actual;
+  auto end = edges->end();
+  for (auto it = edges->begin(); it != end; ++it) {
+    REQUIRE(actual.size() < expected.size());
+    actual.emplace_back(it.source(), it.destination());
+    REQUIRE(it.property<int64_t>("weight").value() ==
+            it.source() * 10 + it.destination());
+  }
+  REQUIRE(actual == expected);
 }
 }  // namespace graphar
