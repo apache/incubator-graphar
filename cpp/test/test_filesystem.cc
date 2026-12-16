@@ -28,6 +28,7 @@
 #include "graphar/filesystem.h"
 #include "graphar/fwd.h"
 #include "graphar/types.h"
+#include "graphar/util.h"
 #include "graphar/writer_util.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -148,6 +149,28 @@ TEST_CASE("TestReadFileToValueRejectsTruncatedFile") {
     auto maybe_value = fs.ReadFileToValue<IdType>("dir/empty_count");
     REQUIRE(maybe_value.has_error());
     REQUIRE(maybe_value.status().code() == StatusCode::kIOError);
+  }
+}
+
+TEST_CASE("TestPathToDirectory") {
+  SECTION("S3 URI without a query string") {
+    REQUIRE(util::PathToDirectory("s3://bucket/ldbc/ldbc.graph.yml") ==
+            "s3://bucket/ldbc/");
+    REQUIRE(util::PathToDirectory("s3://bucket/ldbc.graph.yml") ==
+            "s3://bucket/");
+  }
+
+  SECTION("S3 URI with a query string") {
+    REQUIRE(util::PathToDirectory("s3://bucket/ldbc/ldbc.graph.yml"
+                                  "?endpoint_override=host/path") ==
+            "s3://bucket/ldbc/?endpoint_override=host/path");
+  }
+
+  SECTION("Paths without a scheme") {
+    REQUIRE(util::PathToDirectory("/data/ldbc/ldbc.graph.yml") ==
+            "/data/ldbc/");
+    REQUIRE(util::PathToDirectory("ldbc/what?.graph.yml") == "ldbc/");
+    REQUIRE(util::PathToDirectory("ldbc.graph.yml") == "ldbc.graph.yml");
   }
 }
 

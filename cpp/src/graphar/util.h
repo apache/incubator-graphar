@@ -270,6 +270,14 @@ Result<std::shared_ptr<arrow::Array>> CombineChunkedArray(
 Result<std::shared_ptr<arrow::Array>> GetFirstValueAsArray(
     std::shared_ptr<arrow::ChunkedArray> const& chunked_array);
 
+/**
+ * @brief Return the directory part of a path, with the trailing slash.
+ *
+ * The query string of an S3 URI, such as "?endpoint_override=host", is kept
+ * after the directory. A path without a slash is returned unchanged.
+ */
+std::string PathToDirectory(const std::string& path);
+
 static std::string ConcatStringWithDelimiter(
     const std::vector<std::string>& str_vec, const std::string& delimiter) {
   return std::accumulate(
