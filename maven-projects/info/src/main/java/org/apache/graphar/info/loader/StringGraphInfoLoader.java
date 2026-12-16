@@ -27,9 +27,7 @@ import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.info.yaml.EdgeYaml;
 import org.apache.graphar.info.yaml.GraphYaml;
 import org.apache.graphar.info.yaml.VertexYaml;
-import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.Constructor;
 
 public abstract class StringGraphInfoLoader extends BaseGraphInfoLoader {
 
@@ -38,7 +36,7 @@ public abstract class StringGraphInfoLoader extends BaseGraphInfoLoader {
     @Override
     public GraphInfo loadGraphInfo(URI graphYamlUri) throws IOException {
         String yaml = readYaml(graphYamlUri);
-        Yaml GraphYamlLoader = new Yaml(new Constructor(GraphYaml.class, new LoaderOptions()));
+        Yaml GraphYamlLoader = MetadataYaml.loader(GraphYaml.class);
         GraphYaml graphYaml = GraphYamlLoader.load(yaml);
         return buildGraphInfoFromGraphYaml(graphYamlUri, graphYaml);
     }
@@ -46,7 +44,7 @@ public abstract class StringGraphInfoLoader extends BaseGraphInfoLoader {
     @Override
     public VertexInfo loadVertexInfo(URI vertexYamlUri) throws IOException {
         String yaml = readYaml(vertexYamlUri);
-        Yaml vertexYamlLoader = new Yaml(new Constructor(VertexYaml.class, new LoaderOptions()));
+        Yaml vertexYamlLoader = MetadataYaml.loader(VertexYaml.class);
         VertexYaml vertexYaml = vertexYamlLoader.load(yaml);
         return buildVertexInfoFromVertexYaml(vertexYaml);
     }
@@ -54,7 +52,7 @@ public abstract class StringGraphInfoLoader extends BaseGraphInfoLoader {
     @Override
     public EdgeInfo loadEdgeInfo(URI edgeYamlUri) throws IOException {
         String yaml = readYaml(edgeYamlUri);
-        Yaml edgeYamlLoader = new Yaml(new Constructor(EdgeYaml.class, new LoaderOptions()));
+        Yaml edgeYamlLoader = MetadataYaml.loader(EdgeYaml.class);
         EdgeYaml edgeYaml = edgeYamlLoader.load(yaml);
         return buildEdgeInfoFromEdgeYaml(edgeYaml);
     }
