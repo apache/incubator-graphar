@@ -19,6 +19,7 @@ The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a nat
 | `graphar-core` | Chunk and edge-range arithmetic |
 | `graphar-reader` | Vertex, edge and neighbor reads |
 | `graphar-writer` | Edge chunk writes |
+| `graphar-validator` | Checks a dataset against its metadata |
 
 All modules require Java 11 or later.
 
@@ -55,7 +56,7 @@ Released artifacts are not on Maven Central yet. Snapshots of `main` are publish
 </dependencies>
 ```
 
-Add `graphar-writer` to write datasets. To build from source instead, run `mvn install -pl reader,writer,io-parquet,storage-local -am` in `maven-projects`.
+Add `graphar-writer` to write datasets and `graphar-validator` to check them. To build from source instead, run `mvn install -pl reader,writer,validator,io-parquet,storage-local -am` in `maven-projects`.
 
 ## Open a graph
 
@@ -142,6 +143,26 @@ EdgeWriteStats stats =
 ```
 
 Each record is an `EdgeRecord(source, destination, properties)`. The writer refuses an existing dataset unless it is created with `WriteMode.OVERWRITE`.
+
+## Validate a dataset
+
+`DatasetValidator` checks a dataset against its own metadata. It looks up every file the metadata names and reads every data chunk once:
+
+```java
+DatasetValidator validator = new DatasetValidator(storage, new ParquetPhysicalReader(storage));
+ValidationReport report =
+        validator.validate(
+                Path.of("testing/ldbc_sample/parquet/ldbc_sample.graph.yml").toUri(),
+                new LocalFileSystemStringGraphInfoLoader());
+
+if (!report.isValid()) {
+    for (ValidationIssue issue : report.issues()) {
+        System.out.println(issue.kind() + " " + issue.location() + ": " + issue.message());
+    }
+}
+```
+
+A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location.
 
 ## Coming from the FastFFI library
 
