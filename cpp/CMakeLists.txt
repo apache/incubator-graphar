@@ -337,10 +337,10 @@ if(BUILD_ARROW_FROM_SOURCE)
 
   include(apache-arrow)
 
+  build_arrow()
   if(ARROW_VERSION_TO_BUILD VERSION_GREATER_EQUAL "24.0.0")
     set(GAR_CXX_STANDARD 20)
   endif()
-  build_arrow()
   # Exported as a PUBLIC compile definition of graphar (see src/CMakeLists.txt).
   set(GAR_ARROW_ORC ON)
 else()
