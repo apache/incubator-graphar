@@ -472,11 +472,19 @@ std::string DoImport(const py::dict& config_dict) {
         edge_column_names.push_back(field->name());
       }
       const int64_t num_rows = combined_edge_table->num_rows();
+      auto edge_src_column =
+          combined_edge_table->GetColumnByName(edge.src_prop);
+      auto edge_dst_column =
+          combined_edge_table->GetColumnByName(edge.dst_prop);
+      std::vector<std::pair<std::string, std::shared_ptr<arrow::ChunkedArray>>>
+          edge_prop_columns;
+      for (const auto& column_name : edge_column_names) {
+        if (column_name != edge.src_prop && column_name != edge.dst_prop) {
+          edge_prop_columns.emplace_back(
+              column_name, combined_edge_table->GetColumnByName(column_name));
+        }
+      }
       for (int64_t i = 0; i < num_rows; ++i) {
-        auto edge_src_column =
-            combined_edge_table->GetColumnByName(edge.src_prop);
-        auto edge_dst_column =
-            combined_edge_table->GetColumnByName(edge.dst_prop);
 
         graphar::builder::Edge e(
             vertex_prop_index_map
@@ -485,16 +493,26 @@ std::string DoImport(const py::dict& config_dict) {
             vertex_prop_index_map
                 .at(std::make_pair(edge.dst_type, edge.dst_prop))
                 .at(edge_dst_column->GetScalar(i).ValueOrDie()));
-        for (const auto& column_name : edge_column_names) {
-          if (column_name != edge.src_prop && column_name != edge.dst_prop) {
-            auto column = combined_edge_table->GetColumnByName(column_name);
-            auto column_type = column->type();
-            std::any value;
-            TryToCastToAny(
-                graphar::DataType::ArrowDataTypeToDataType(column_type),
-                column->chunk(0), value);
-            e.AddProperty(column_name, value);
+        for (const auto& [column_name, column] : edge_prop_columns) {
+          // Resolve the chunk and the offset inside it for row i.
+          int64_t offset = i;
+          int chunk_index = 0;
+          while (chunk_index < column->num_chunks() &&
+                 offset >= column->chunk(chunk_index)->length()) {
+            offset -= column->chunk(chunk_index)->length();
+            ++chunk_index;
           }
+          std::any value;
+          auto status = TryToCastToAny(
+              graphar::DataType::ArrowDataTypeToDataType(column->type()),
+              column->chunk(chunk_index), value, offset);
+          if (!status.ok()) {
+            throw std::runtime_error("Failed to read edge property '" +
+                                     column_name + "' at row " +
+                                     std::to_string(i) + ": " +
+                                     status.message());
+          }
+          e.AddProperty(column_name, value);
         }
         edge_builder->AddEdge(e);
       }
