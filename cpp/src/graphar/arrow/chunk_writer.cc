@@ -972,8 +972,12 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
   std::shared_ptr<arrow::ChunkedArray> column =
       input_table->GetColumnByName(column_name);
   int64_t array_index = 0, index = 0;
-  auto ids =
-      std::static_pointer_cast<arrow::Int64Array>(column->chunk(array_index));
+  // an empty input may have no chunks at all, the offsets are all zero then
+  std::shared_ptr<arrow::Int64Array> ids;
+  if (column->num_chunks() > 0) {
+    ids =
+        std::static_pointer_cast<arrow::Int64Array>(column->chunk(array_index));
+  }
 
   arrow::Int64Builder builder;
   IdType begin_index = vertex_chunk_index * vertex_chunk_size_,
