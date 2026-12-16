@@ -174,4 +174,50 @@ TEST_CASE("TestPathToDirectory") {
   }
 }
 
+TEST_CASE("TestReadParquetColumnsByName") {
+  auto mock_fs = std::make_shared<arrow::fs::internal::MockFileSystem>(
+      arrow::fs::TimePoint(arrow::fs::TimePoint::duration(0)));
+  FileSystem fs(mock_fs);
+  auto table = MakeTable();
+  auto point = arrow::StructArray::Make(
+                   {table->column(0)->chunk(0), table->column(0)->chunk(0)},
+                   std::vector<std::string>{"x", "y"})
+                   .ValueOrDie();
+  table = table
+              ->AddColumn(0, arrow::field("point", point->type()),
+                          std::make_shared<arrow::ChunkedArray>(point))
+              .ValueOrDie();
+  const std::string path = "dir/chunk0";
+  REQUIRE(fs.WriteTableToFile(table, FileType::PARQUET, path,
+                              WriterOptions::DefaultWriterOption())
+              .ok());
+
+  SECTION("Selected columns in the requested order") {
+    auto result = fs.ReadFileToTable(path, FileType::PARQUET,
+                                     std::vector<std::string>{"label", "id"});
+    REQUIRE(result.status().ok());
+    REQUIRE(result.value()->Equals(*table->SelectColumns({2, 1}).ValueOrDie(),
+                                   false));
+  }
+
+  SECTION("All columns") {
+    auto result =
+        fs.ReadFileToTable(path, FileType::PARQUET, std::vector<std::string>{});
+    REQUIRE(result.status().ok());
+    REQUIRE(result.value()->Equals(*table, false));
+  }
+
+  SECTION("Column that is not in the file") {
+    auto result = fs.ReadFileToTable(path, FileType::PARQUET,
+                                     std::vector<std::string>{"missing"});
+    REQUIRE(result.status().IsInvalid());
+  }
+
+  SECTION("File type without column selection") {
+    auto result =
+        fs.ReadFileToTable(path, FileType::CSV, std::vector<std::string>{"id"});
+    REQUIRE(result.status().IsInvalid());
+  }
+}
+
 }  // namespace graphar

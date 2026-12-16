@@ -80,9 +80,19 @@ class FileSystem {
       const std::string& path, FileType file_type,
       const util::FilterOptions& options = {}) const noexcept;
 
+  /**
+   * @brief Read the selected columns of a Parquet file as an arrow::Table.
+   *
+   * @param path The path of the file to read.
+   * @param file_type The type of the file to read, only PARQUET is supported.
+   * @param column_names The names of the top-level columns to read, in the
+   * order of the result. All columns are read if it is empty.
+   * @return A Result containing a std::shared_ptr to an arrow::Table if
+   * successful, or an error Status if unsuccessful.
+   */
   Result<std::shared_ptr<arrow::Table>> ReadFileToTable(
       const std::string& path, FileType file_type,
-      const std::vector<int>& column_indices) const noexcept;
+      const std::vector<std::string>& column_names) const noexcept;
 
   /**
    * @brief Read a file and convert its bytes to a value of type T.
