@@ -51,7 +51,8 @@ import org.apache.graphar.storage.Storage;
  *
  * <p>The outgoing edges of a vertex are found through its offset chunk: the two offsets that bound
  * the vertex give a half-open row range of its partition, which is then requested from only the
- * adjacency and property chunks that range touches.
+ * adjacency and property chunks that range touches. Offsets are INT64; INT32 offsets, as written by
+ * the Spark library, are accepted too.
  */
 public final class OrderedSourceEdgeReader {
     private static final AdjListType LAYOUT = AdjListType.ordered_by_source;
@@ -419,9 +420,11 @@ public final class OrderedSourceEdgeReader {
                 RecordBatch batch = cursor.batch();
                 for (int row = 0; row < batch.rowCount(); row++) {
                     Object value = batch.column(0).getObject(row);
-                    if (!(value instanceof Long)) {
+                    if (!(value instanceof Long) && !(value instanceof Integer)) {
                         throw new IllegalArgumentException(
-                                "GraphAr offset chunk " + uri + " must hold INT64 offsets.");
+                                "GraphAr offset chunk "
+                                        + uri
+                                        + " must hold INT64 or INT32 offsets.");
                     }
                     if (count == expected) {
                         throw new IllegalArgumentException(
@@ -429,7 +432,7 @@ public final class OrderedSourceEdgeReader {
                                         + uri
                                         + " returned rows outside its range.");
                     }
-                    offsets[count++] = (Long) value;
+                    offsets[count++] = ((Number) value).longValue();
                 }
             }
         }
