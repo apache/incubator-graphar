@@ -49,25 +49,25 @@ jobs:
     - name: cmake-format
       uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
       with:
-        extra_args: cmake-format
+        extra_args: cmake-format --from-ref ${{ github.event.pull_request.base.sha }} --to-ref HEAD
 
     - name: clang-format
       uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
       with:
-        extra_args: cmake-format
+        extra_args: clang-format --from-ref ${{ github.event.pull_request.base.sha }} --to-ref HEAD
 
     - name: ruff-check
       uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
       with:
-        extra_args: ruff-check
+        extra_args: ruff-check --from-ref ${{ github.event.pull_request.base.sha }} --to-ref HEAD
 
     - name: ruff-format
       uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
       with:
-        extra_args: ruff-format
+        extra_args: ruff-format --from-ref ${{ github.event.pull_request.base.sha }} --to-ref HEAD
 
     - name: typos
       uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
       with:
-        extra_args: typos
+        extra_args: typos --from-ref ${{ github.event.pull_request.base.sha }} --to-ref HEAD
 
