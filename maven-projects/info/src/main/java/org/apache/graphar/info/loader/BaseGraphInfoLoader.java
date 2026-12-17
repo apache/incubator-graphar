@@ -80,6 +80,7 @@ public abstract class BaseGraphInfoLoader implements GraphInfoLoader {
     }
 
     protected VertexInfo buildVertexInfoFromVertexYaml(VertexYaml vertexYaml) {
+        requireField(vertexYaml.getType(), "type", "Vertex");
         return new VertexInfo(
                 vertexYaml.getType(),
                 vertexYaml.getChunk_size(),
@@ -92,6 +93,9 @@ public abstract class BaseGraphInfoLoader implements GraphInfoLoader {
     }
 
     protected EdgeInfo buildEdgeInfoFromEdgeYaml(EdgeYaml edgeYaml) {
+        requireField(edgeYaml.getSrc_type(), "src_type", "Edge");
+        requireField(edgeYaml.getEdge_type(), "edge_type", "Edge");
+        requireField(edgeYaml.getDst_type(), "dst_type", "Edge");
         return new EdgeInfo(
                 edgeYaml.getSrc_type(),
                 edgeYaml.getEdge_type(),
@@ -108,5 +112,12 @@ public abstract class BaseGraphInfoLoader implements GraphInfoLoader {
                 edgeYaml.getProperty_groups().stream()
                         .map(PropertyGroupYaml::toPropertyGroup)
                         .collect(Collectors.toList()));
+    }
+
+    private static void requireField(String value, String field, String kind) {
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException(
+                    kind + " metadata must have a non-empty field '" + field + "'.");
+        }
     }
 }
