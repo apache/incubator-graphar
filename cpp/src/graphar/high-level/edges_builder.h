@@ -138,25 +138,29 @@ class Edge {
 };
 
 /**
- * @brief The compare function for sorting edges by source id.
+ * @brief The compare function for sorting edges by source id, then by
+ * destination id.
  *
  * @param a The first edge to compare.
  * @param b The second edge to compare.
  * @return If a is less than b: true/false.
  */
 inline bool cmp_src(const Edge& a, const Edge& b) {
-  return a.GetSource() < b.GetSource();
+  return std::make_pair(a.GetSource(), a.GetDestination()) <
+         std::make_pair(b.GetSource(), b.GetDestination());
 }
 
 /**
- * @brief The compare function for sorting edges by destination id.
+ * @brief The compare function for sorting edges by destination id, then by
+ * source id.
  *
  * @param a The first edge to compare.
  * @param b The second edge to compare.
  * @return If a is less than b: true/false.
  */
 inline bool cmp_dst(const Edge& a, const Edge& b) {
-  return a.GetDestination() < b.GetDestination();
+  return std::make_pair(a.GetDestination(), a.GetSource()) <
+         std::make_pair(b.GetDestination(), b.GetSource());
 }
 
 /**
