@@ -19,6 +19,9 @@
 
 package org.apache.graphar
 
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+
 class GraphInfoSuite extends BaseTestSuite {
 
   test("load graph info") {
@@ -400,6 +403,103 @@ class GraphInfoSuite extends BaseTestSuite {
     )
     assertThrows[IllegalArgumentException](edge_info.isPrimaryKey("not_exist"))
     assertThrows[IllegalArgumentException](edge_info.isNullableKey("not_exist"))
+  }
+
+  private def writeMetadata(vertex: String, edge: String): String = {
+    val root = Files.createTempDirectory("graphar-metadata")
+    def write(name: String, content: String): String =
+      Files
+        .write(
+          root.resolve(name),
+          content.stripMargin.getBytes(StandardCharsets.UTF_8)
+        )
+        .toString
+    write("person.vertex.yml", vertex)
+    write("knows.edge.yml", edge)
+    write(
+      "tiny.graph.yml",
+      """name: tiny
+        |vertices: [person.vertex.yml]
+        |edges: [knows.edge.yml]
+        |version: gar/v1
+        |future: {nested: [1, 2]}
+        |"""
+    )
+  }
+
+  private val vertexWithUnknownFields =
+    """type: person
+      |chunk_size: 100
+      |prefix: vertex/person/
+      |property_groups:
+      |  - properties:
+      |      - name: id
+      |        data_type: int64
+      |        is_primary: true
+      |        statistics: {min: '0', max: '932'}
+      |    file_type: parquet
+      |    future: 1
+      |version: gar/v1
+      |future: text
+      |"""
+
+  private val edgeWithUnknownFields =
+    """src_type: person
+      |edge_type: knows
+      |dst_type: person
+      |chunk_size: 1024
+      |src_chunk_size: 100
+      |dst_chunk_size: 100
+      |directed: false
+      |prefix: edge/person_knows_person/
+      |adj_lists:
+      |  - ordered: true
+      |    aligned_by: src
+      |    file_type: parquet
+      |    sorted_by: [src, dst]
+      |version: gar/v1
+      |future: true
+      |"""
+
+  test("unknown metadata fields are ignored") {
+    val graph_info = GraphInfo.loadGraphInfo(
+      writeMetadata(vertexWithUnknownFields, edgeWithUnknownFields),
+      spark
+    )
+
+    val vertex_info = graph_info.getVertexInfo("person")
+    assert(vertex_info.isValidated)
+    assert(vertex_info.getChunk_size == 100)
+    assert(vertex_info.getPrimaryKey() == "id")
+    val edge_info = graph_info.getEdgeInfo("person", "knows", "person")
+    assert(edge_info.isValidated)
+    assert(edge_info.containAdjList(AdjListType.ordered_by_source))
+  }
+
+  test("metadata without a type field is rejected") {
+    val vertex_error = intercept[IllegalArgumentException] {
+      GraphInfo.loadGraphInfo(
+        writeMetadata(
+          vertexWithUnknownFields.replace("type: person", "label: person"),
+          edgeWithUnknownFields
+        ),
+        spark
+      )
+    }
+    assert(vertex_error.getMessage.contains("'type'"))
+
+    Seq("src_type", "edge_type", "dst_type").foreach { field =>
+      val edge_error = intercept[IllegalArgumentException] {
+        GraphInfo.loadGraphInfo(
+          writeMetadata(
+            vertexWithUnknownFields,
+            edgeWithUnknownFields.replace(field + ":", "old_" + field + ":")
+          ),
+          spark
+        )
+      }
+      assert(edge_error.getMessage.contains("'" + field + "'"))
+    }
   }
 
   test("== of Property/PropertyGroup/AdjList") {
