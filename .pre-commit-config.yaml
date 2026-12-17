@@ -132,3 +132,19 @@ repos:
         pass_filenames: false
         require_serial: true
         stages: [manual]
+
+      - id: gofmt
+        name: Go gofmt
+        entry: bash -c 'cd go/graphar && gofmt -w .'
+        language: system
+        files: ^go/graphar/.*\.go$
+        pass_filenames: false
+        require_serial: true
+
+      - id: goimports
+        name: Go goimports
+        entry: bash -c 'cd go/graphar && goimports -w -local github.com/apache/incubator-graphar/go/graphar .'
+        language: system
+        files: ^go/graphar/.*\.go$
+        pass_filenames: false
+        require_serial: true
