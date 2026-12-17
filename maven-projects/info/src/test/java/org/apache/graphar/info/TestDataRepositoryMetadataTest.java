@@ -41,7 +41,6 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
-import org.yaml.snakeyaml.error.YAMLException;
 
 /**
  * Loads every {@code *.graph.yml} of the canonical {@code testing} data repository, the same
@@ -56,9 +55,6 @@ public class TestDataRepositoryMetadataTest {
     private static final String LEGACY_VERTEX_LABEL_KEY =
             "names the vertex type with the legacy key 'label'; the current key, which C++"
                     + " VertexInfo::Load reads, is 'type'";
-    private static final String LEGACY_ADJ_LIST_PROPERTY_GROUPS =
-            "nests 'property_groups' inside 'adj_lists'; C++ EdgeInfo::Load silently ignores the"
-                    + " unknown key while the Java YAML loader rejects unknown properties";
 
     /**
      * Files that the Java loader rejects today. Each one is asserted to still be rejected, so the
@@ -73,9 +69,6 @@ public class TestDataRepositoryMetadataTest {
                 "java/ldbc_sample/orc/ldbc_sample.graph.yml", LEGACY_VERTEX_LABEL_KEY);
         KNOWN_LOAD_FAILURES.put(
                 "java/ldbc_sample/parquet/ldbc_sample.graph.yml", LEGACY_VERTEX_LABEL_KEY);
-        KNOWN_LOAD_FAILURES.put("ldbc/ldbc.graph.yml", LEGACY_ADJ_LIST_PROPERTY_GROUPS);
-        KNOWN_LOAD_FAILURES.put(
-                "nebula/basketballplayergraph.graph.yml", LEGACY_ADJ_LIST_PROPERTY_GROUPS);
     }
 
     private final String relativePath;
@@ -107,12 +100,14 @@ public class TestDataRepositoryMetadataTest {
     }
 
     @Test
-    public void testKnownLoadFailureIsStillRejected() {
+    public void testKnownLoadFailureIsStillRejected() throws IOException {
         String reason = KNOWN_LOAD_FAILURES.get(relativePath);
         Assume.assumeNotNull(reason);
         try {
             load(sourceUri());
-        } catch (YAMLException | IOException expected) {
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals(
+                    "Vertex metadata must have a non-empty field 'type'.", expected.getMessage());
             return;
         }
         Assert.fail(relativePath + " now loads, drop it from KNOWN_LOAD_FAILURES: " + reason);
