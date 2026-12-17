@@ -19,15 +19,13 @@
 
 package org.apache.graphar.reader
 
-import org.apache.graphar.util.{DataFrameConcat, IndexGenerator}
+import org.apache.graphar.connector.LegacyBridge
 import org.apache.graphar.{GeneralParams, PropertyGroup, VertexInfo}
 import org.apache.graphar.util.FileSystem
-import org.apache.spark.sql.functions.{col, struct, udf}
-import org.apache.spark.sql.{DataFrame, Row, SparkSession}
-import org.apache.spark.sql.types._
+import org.apache.spark.sql.functions.{col, when}
+import org.apache.spark.sql.{DataFrame, SparkSession}
 
-import scala.collection.convert.ImplicitConversions.`list asScalaBuffer`
-import scala.collection.mutable.ListBuffer
+import scala.collection.JavaConverters._
 
 /**
  * Reader for vertex chunks.
@@ -70,19 +68,28 @@ class VertexReader(
       propertyGroup: PropertyGroup,
       chunk_index: Long
   ): DataFrame = {
-    if (!vertexInfo.containPropertyGroup(propertyGroup)) {
-      throw new IllegalArgumentException(
-        "property group not contained in vertex info."
-      )
+    val first = chunk_index * vertexInfo.getChunk_size()
+    read(Seq(propertyGroup)).filter(
+      col(GeneralParams.vertexIndexCol) >= first &&
+        col(GeneralParams.vertexIndexCol) < first + vertexInfo.getChunk_size()
+    )
+  }
+
+  /**
+   * Reads property groups of this vertex type in one scan. The result has
+   * `_graphArVertexIndex` followed by the properties of the groups.
+   */
+  private def read(groups: Seq[PropertyGroup]): DataFrame = {
+    groups.foreach { propertyGroup =>
+      if (!vertexInfo.containPropertyGroup(propertyGroup)) {
+        throw new IllegalArgumentException(
+          "property group not contained in vertex info."
+        )
+      }
     }
-    val file_type = propertyGroup.getFile_type()
-    val file_path = prefix + vertexInfo.getFilePath(propertyGroup, chunk_index)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    return df
+    LegacyBridge
+      .reader(spark, LegacyBridge.vertexOptions(prefix, vertexInfo, groups))
+      .load()
   }
 
   /**
@@ -96,21 +103,7 @@ class VertexReader(
    */
   def readVertexPropertyGroup(
       propertyGroup: PropertyGroup
-  ): DataFrame = {
-    if (!vertexInfo.containPropertyGroup(propertyGroup)) {
-      throw new IllegalArgumentException(
-        "property group not contained in vertex info."
-      )
-    }
-    val file_type = propertyGroup.getFile_type()
-    val file_path = prefix + vertexInfo.getPathPrefix(propertyGroup)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    return df
-  }
+  ): DataFrame = read(Seq(propertyGroup))
 
   /**
    * Load the chunks for multiple property groups as a DataFrame.
@@ -123,29 +116,9 @@ class VertexReader(
    */
   def readMultipleVertexPropertyGroups(
       propertyGroups: java.util.ArrayList[PropertyGroup]
-  ): DataFrame = {
-    val len: Int = propertyGroups.size
-    if (len == 0) {
-      return spark.emptyDataFrame
-    }
-
-    val pg0: PropertyGroup = propertyGroups.get(0)
-    val df0 = readVertexPropertyGroup(pg0)
-
-    var rdd = df0.rdd
-    var schema_array = df0.schema.fields
-    for (i <- 1 until len) {
-      val pg: PropertyGroup = propertyGroups.get(i)
-      val new_df =
-        readVertexPropertyGroup(pg).drop(GeneralParams.vertexIndexCol)
-      schema_array = Array.concat(schema_array, new_df.schema.fields)
-      rdd = DataFrameConcat.concatRdd(rdd, new_df.rdd)
-    }
-
-    val schema = StructType(schema_array)
-    val df = spark.createDataFrame(rdd, schema)
-    return df
-  }
+  ): DataFrame =
+    if (propertyGroups.isEmpty) spark.emptyDataFrame
+    else read(propertyGroups.asScala.toSeq)
 
   /**
    * Load the chunks for all property groups as a DataFrame.
@@ -158,36 +131,25 @@ class VertexReader(
     return readMultipleVertexPropertyGroups(property_groups)
   }
 
-  def readVertexLabels(): DataFrame = {
-    if (vertexInfo.labels.size() > 0) {
-      val labels_list = vertexInfo.labels.toSeq
-      val parquet_read_path = prefix + vertexInfo.prefix + "/labels"
-      val rdd = spark.read
-        .option("fileFormat", "parquet")
-        .option("header", "true")
-        .format("org.apache.graphar.datasources.GarDataSource")
-        .load(parquet_read_path)
-        .rdd
-        .map { row =>
-          val labelsBuffer = ListBuffer[String]()
-          for ((colName, index) <- labels_list.zipWithIndex) {
-            if (row.getBoolean(index)) {
-              labelsBuffer += colName
-            }
-          }
-          Row.apply(labelsBuffer.toSeq)
-        }
-        // TODO(yangxk) read the vertexIndexCol from the file.
-        .zipWithIndex()
-        .map { case (row, idx) => Row.fromSeq(row.toSeq :+ idx) }
-      val schema_array = Array(
-        StructField(GeneralParams.kLabelCol, ArrayType(StringType)),
-        StructField(GeneralParams.vertexIndexCol, LongType)
-      )
-      val schema = StructType(schema_array)
-      spark.createDataFrame(rdd, schema)
-    } else {
-      return spark.emptyDataFrame
+  /**
+   * Reads the labels of the vertices: an array column `:LABEL` with the label
+   * names of each vertex, and `_graphArVertexIndex`.
+   */
+  def readVertexLabels(): DataFrame =
+    if (vertexInfo.labels.isEmpty) spark.emptyDataFrame
+    else {
+      val labels = vertexInfo.labels.asScala.toSeq
+      LegacyBridge
+        .reader(spark, LegacyBridge.labelOptions(prefix, vertexInfo))
+        .load()
+        .select(
+          // nullable, as in the legacy schema: the analyzer does not fold
+          // this condition on any Spark line
+          when(
+            col(GeneralParams.vertexIndexCol).isNotNull,
+            LegacyBridge.columnsToLabels(labels)
+          ).as(GeneralParams.kLabelCol),
+          col(GeneralParams.vertexIndexCol)
+        )
     }
-  }
 }

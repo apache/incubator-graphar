@@ -29,10 +29,12 @@ class WriterSuite extends BaseTestSuite {
   test("test vertex writer with only vertex table") {
     // read vertex DataFrame
     val file_path = testData + "/ldbc_sample/person_0_0.csv"
+    // the writer stores the types declared by the metadata: `id` is int64
     val vertex_df = spark.read
       .option("delimiter", "|")
       .option("header", "true")
       .csv(file_path)
+      .withColumn("id", org.apache.spark.sql.functions.col("id").cast("long"))
     val fs = FileSystem.get(
       new Path(file_path).toUri(),
       spark.sparkContext.hadoopConfiguration

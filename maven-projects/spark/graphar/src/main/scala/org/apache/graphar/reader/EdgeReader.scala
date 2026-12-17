@@ -19,12 +19,19 @@
 
 package org.apache.graphar.reader
 
-import org.apache.graphar.util.{IndexGenerator, DataFrameConcat}
-import org.apache.graphar.{EdgeInfo, FileType, AdjListType, PropertyGroup}
-import org.apache.graphar.util.FileSystem
-
+import org.apache.graphar.connector.{GraphArOptions, LegacyBridge}
+import org.apache.graphar.{
+  AdjListType,
+  EdgeInfo,
+  FileType,
+  GeneralParams,
+  PropertyGroup
+}
+import org.apache.graphar.util.{FileSystem, IndexGenerator}
+import org.apache.spark.sql.functions.col
 import org.apache.spark.sql.{DataFrame, SparkSession}
-import org.apache.spark.sql.types._
+
+import scala.collection.JavaConverters._
 
 /**
  * Reader for edge chunks.
@@ -123,16 +130,10 @@ class EdgeReader(
         "Adj list type must be ordered_by_source or ordered_by_dest."
       )
     }
-    val file_type_in_gar = edgeInfo.getAdjListFileType(adjListType)
-    val file_type = FileType.FileTypeToString(file_type_in_gar)
-    val file_path =
+    readFile(
+      FileType.FileTypeToString(edgeInfo.getAdjListFileType(adjListType)),
       prefix + edgeInfo.getAdjListOffsetFilePath(chunk_index, adjListType)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    return df
+    )
   }
 
   /**
@@ -148,21 +149,19 @@ class EdgeReader(
   def readAdjListChunk(
       vertex_chunk_index: Long,
       chunk_index: Long
-  ): DataFrame = {
-    val file_type_in_gar = edgeInfo.getAdjListFileType(adjListType)
-    val file_type = FileType.FileTypeToString(file_type_in_gar)
-    val file_path = prefix + edgeInfo.getAdjListFilePath(
-      vertex_chunk_index,
-      chunk_index,
-      adjListType
+  ): DataFrame =
+    readFile(
+      FileType.FileTypeToString(edgeInfo.getAdjListFileType(adjListType)),
+      prefix + edgeInfo.getAdjListFilePath(
+        vertex_chunk_index,
+        chunk_index,
+        adjListType
+      )
     )
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    return df
-  }
+
+  /** Reads one chunk file with the reader of its file type. */
+  private def readFile(fileType: String, path: String): DataFrame =
+    spark.read.format(fileType).option("header", "true").load(path)
 
   /**
    * Load all AdjList chunks for a vertex chunk as a DataFrame.
@@ -177,22 +176,8 @@ class EdgeReader(
   def readAdjListForVertexChunk(
       vertex_chunk_index: Long,
       addIndex: Boolean = true
-  ): DataFrame = {
-    val file_type_in_gar = edgeInfo.getAdjListFileType(adjListType)
-    val file_type = FileType.FileTypeToString(file_type_in_gar)
-    val file_path =
-      prefix + edgeInfo.getAdjListPathPrefix(vertex_chunk_index, adjListType)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  ): DataFrame =
+    read(Seq.empty, adjacency = true, addIndex, Some(vertex_chunk_index))
 
   /**
    * Load all AdjList chunks for this edge type as a DataFrame.
@@ -202,21 +187,62 @@ class EdgeReader(
    * @return
    *   DataFrame of all AdjList chunks.
    */
-  def readAllAdjList(addIndex: Boolean = true): DataFrame = {
-    val file_type_in_gar = edgeInfo.getAdjListFileType(adjListType)
-    val file_type = FileType.FileTypeToString(file_type_in_gar)
-    val file_path = prefix + edgeInfo.getAdjListPathPrefix(adjListType)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .option("recursiveFileLookup", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
+  def readAllAdjList(addIndex: Boolean = true): DataFrame =
+    read(Seq.empty, adjacency = true, addIndex)
+
+  /**
+   * Reads the adjacency list and property groups of this layout in one scan,
+   * with the columns in the legacy order: the edge index (if asked), the
+   * endpoints (if asked), then the properties.
+   */
+  private def read(
+      groups: Seq[PropertyGroup],
+      adjacency: Boolean,
+      addIndex: Boolean,
+      vertexChunk: Option[Long] = None
+  ): DataFrame = {
+    groups.foreach { propertyGroup =>
+      if (edgeInfo.containPropertyGroup(propertyGroup) == false) {
+        throw new IllegalArgumentException(
+          "Edge info does not contain property group or adj list type."
+        )
+      }
     }
+    val all = LegacyBridge
+      .reader(
+        spark,
+        LegacyBridge.edgeOptions(prefix, edgeInfo, adjListType, groups)
+      )
+      // the index of a vertex chunk read starts at 0 in that chunk
+      .option(GraphArOptions.WithEdgeIndex, addIndex && vertexChunk.isEmpty)
+      .load()
+    // a vertex chunk is a range of the aligned endpoint; the scan prunes the
+    // other parts from this filter
+    val df = vertexChunk match {
+      case None => all
+      case Some(chunk) =>
+        val (aligned, chunkSize) =
+          if (
+            adjListType == AdjListType.ordered_by_source ||
+            adjListType == AdjListType.unordered_by_source
+          ) (GeneralParams.srcIndexCol, edgeInfo.getSrc_chunk_size())
+          else (GeneralParams.dstIndexCol, edgeInfo.getDst_chunk_size())
+        all.filter(
+          col(aligned) >= chunk * chunkSize &&
+            col(aligned) < (chunk + 1) * chunkSize
+        )
+    }
+    val endpoints =
+      if (adjacency) Seq(GeneralParams.srcIndexCol, GeneralParams.dstIndexCol)
+      else Nil
+    val properties = groups.flatMap(
+      _.getProperties.asScala.map(_.getName)
+    )
+    val columns = (endpoints ++ properties).map(c => df.col(s"`$c`"))
+    if (!addIndex) df.select(columns: _*)
+    else if (vertexChunk.isEmpty)
+      df.select(df.col(GeneralParams.edgeIndexCol) +: columns: _*)
+    else IndexGenerator.generateEdgeIndexColumn(df.select(columns: _*))
   }
 
   /**
@@ -242,19 +268,15 @@ class EdgeReader(
         "Edge info does not contain property group or adj list type."
       )
     }
-    val file_type = propertyGroup.getFile_type()
-    val file_path = prefix + edgeInfo.getPropertyFilePath(
-      propertyGroup,
-      adjListType,
-      vertex_chunk_index,
-      chunk_index
+    readFile(
+      propertyGroup.getFile_type(),
+      prefix + edgeInfo.getPropertyFilePath(
+        propertyGroup,
+        adjListType,
+        vertex_chunk_index,
+        chunk_index
+      )
     )
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    return df
   }
 
   /**
@@ -275,29 +297,13 @@ class EdgeReader(
       propertyGroup: PropertyGroup,
       vertex_chunk_index: Long,
       addIndex: Boolean = true
-  ): DataFrame = {
-    if (edgeInfo.containPropertyGroup(propertyGroup) == false) {
-      throw new IllegalArgumentException(
-        "Edge info does not contain property group or adj list type."
-      )
-    }
-    val file_type = propertyGroup.getFile_type()
-    val file_path = prefix + edgeInfo.getPropertyGroupPathPrefix(
-      propertyGroup,
-      adjListType,
-      vertex_chunk_index
+  ): DataFrame =
+    read(
+      Seq(propertyGroup),
+      adjacency = false,
+      addIndex,
+      Some(vertex_chunk_index)
     )
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
 
   /**
    * Load all chunks for a property group as a DataFrame.
@@ -313,27 +319,7 @@ class EdgeReader(
   def readEdgePropertyGroup(
       propertyGroup: PropertyGroup,
       addIndex: Boolean = true
-  ): DataFrame = {
-    if (edgeInfo.containPropertyGroup(propertyGroup) == false) {
-      throw new IllegalArgumentException(
-        "Edge info does not contain property group or adj list type."
-      )
-    }
-    val file_type = propertyGroup.getFile_type()
-    val file_path =
-      prefix + edgeInfo.getPropertyGroupPathPrefix(propertyGroup, adjListType)
-    val df = spark.read
-      .option("fileFormat", file_type)
-      .option("header", "true")
-      .option("recursiveFileLookup", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(file_path)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  ): DataFrame = read(Seq(propertyGroup), adjacency = false, addIndex)
 
   /**
    * Load the chunks for multiple property groups of a vertex chunk as a
@@ -352,41 +338,15 @@ class EdgeReader(
       propertyGroups: java.util.ArrayList[PropertyGroup],
       vertex_chunk_index: Long,
       addIndex: Boolean = true
-  ): DataFrame = {
-    val len: Int = propertyGroups.size
-    if (len == 0) {
-      return spark.emptyDataFrame
-    }
-
-    val pg0: PropertyGroup = propertyGroups.get(0)
-    val df0 =
-      readEdgePropertyGroupForVertexChunk(pg0, vertex_chunk_index, false)
-    if (len == 1) {
-      if (addIndex) {
-        return IndexGenerator.generateEdgeIndexColumn(df0)
-      } else {
-        return df0
-      }
-    }
-
-    var rdd = df0.rdd
-    var schema_array = df0.schema.fields
-    for (i <- 1 to len - 1) {
-      val pg: PropertyGroup = propertyGroups.get(i)
-      val new_df =
-        readEdgePropertyGroupForVertexChunk(pg, vertex_chunk_index, false)
-      schema_array = Array.concat(schema_array, new_df.schema.fields)
-      rdd = DataFrameConcat.concatRdd(rdd, new_df.rdd)
-    }
-
-    val schema = StructType(schema_array)
-    val df = spark.createDataFrame(rdd, schema)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  ): DataFrame =
+    if (propertyGroups.isEmpty) spark.emptyDataFrame
+    else
+      read(
+        propertyGroups.asScala.toSeq,
+        adjacency = false,
+        addIndex,
+        Some(vertex_chunk_index)
+      )
 
   /**
    * Load the chunks for multiple property groups as a DataFrame.
@@ -396,44 +356,14 @@ class EdgeReader(
    * @param addIndex
    *   flag that add edge index column or not in the final DataFrame.
    * @return
-   *   DataFrame tha contains all property groups chunks of edge.
+   *   DataFrame that contains all property groups chunks of edge.
    */
   def readMultipleEdgePropertyGroups(
       propertyGroups: java.util.ArrayList[PropertyGroup],
       addIndex: Boolean = true
-  ): DataFrame = {
-    val len: Int = propertyGroups.size
-    if (len == 0) {
-      return spark.emptyDataFrame
-    }
-
-    val pg0: PropertyGroup = propertyGroups.get(0)
-    val df0 = readEdgePropertyGroup(pg0, false)
-    if (len == 1) {
-      if (addIndex) {
-        return IndexGenerator.generateEdgeIndexColumn(df0)
-      } else {
-        return df0
-      }
-    }
-
-    var rdd = df0.rdd
-    var schema_array = df0.schema.fields
-    for (i <- 1 to len - 1) {
-      val pg: PropertyGroup = propertyGroups.get(i)
-      val new_df = readEdgePropertyGroup(pg, false)
-      schema_array = Array.concat(schema_array, new_df.schema.fields)
-      rdd = DataFrameConcat.concatRdd(rdd, new_df.rdd)
-    }
-
-    val schema = StructType(schema_array)
-    val df = spark.createDataFrame(rdd, schema)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  ): DataFrame =
+    if (propertyGroups.isEmpty) spark.emptyDataFrame
+    else read(propertyGroups.asScala.toSeq, adjacency = false, addIndex)
 
   /**
    * Load the chunks for all property groups of a vertex chunk as a DataFrame.
@@ -463,7 +393,7 @@ class EdgeReader(
    * @param addIndex
    *   flag that add edge index column or not in the final DataFrame.
    * @return
-   *   DataFrame tha contains all property groups chunks of edge.
+   *   DataFrame that contains all property groups chunks of edge.
    */
   def readAllEdgePropertyGroups(addIndex: Boolean = true): DataFrame = {
     val property_groups = edgeInfo.getProperty_groups()
@@ -485,17 +415,13 @@ class EdgeReader(
   def readEdgesForVertexChunk(
       vertex_chunk_index: Long,
       addIndex: Boolean = true
-  ): DataFrame = {
-    val adjList_df = readAdjListForVertexChunk(vertex_chunk_index, false)
-    val properties_df =
-      readAllEdgePropertyGroupsForVertexChunk(vertex_chunk_index, false)
-    val df = DataFrameConcat.concat(adjList_df, properties_df)
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  ): DataFrame =
+    read(
+      edgeInfo.getProperty_groups().asScala.toSeq,
+      adjacency = true,
+      addIndex,
+      Some(vertex_chunk_index)
+    )
 
   /**
    * Load the chunks for the AdjList and all property groups as a DataFrame.
@@ -506,19 +432,11 @@ class EdgeReader(
    *   DataFrame that contains all chunks of AdjList and property groups of
    *   edge.
    */
-  def readEdges(addIndex: Boolean = true): DataFrame = {
-    val adjList_df = readAllAdjList(false)
-    val property_groups = edgeInfo.getProperty_groups()
-    val df = if (property_groups.size == 0) {
-      adjList_df
-    } else {
-      val properties_df = readAllEdgePropertyGroups(false)
-      DataFrameConcat.concat(adjList_df, properties_df)
-    }
-    if (addIndex) {
-      return IndexGenerator.generateEdgeIndexColumn(df)
-    } else {
-      return df
-    }
-  }
+  def readEdges(addIndex: Boolean = true): DataFrame =
+    read(
+      edgeInfo.getProperty_groups().asScala.toSeq,
+      adjacency = true,
+      addIndex
+    )
+
 }

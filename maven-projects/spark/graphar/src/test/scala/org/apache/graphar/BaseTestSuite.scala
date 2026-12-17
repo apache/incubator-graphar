@@ -67,7 +67,6 @@ abstract class BaseTestSuite extends AnyFunSuite with BeforeAndAfterAll {
     testData = resolveTestData()
     spark = SparkSession
       .builder()
-      .enableHiveSupport()
       .master("local[*]")
       .getOrCreate()
     spark.sparkContext.setLogLevel("Error")

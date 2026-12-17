@@ -41,13 +41,31 @@ Compile package:
 mvn clean package -DskipTests
 ```
 
-GraphAr supports two Apache Spark versions for now and uses Maven Profiles to work with it. The command above built GraphAr with Spark 3.2.2 by default. To built GraphAr with Spark 3.3.4 use the following command:
+The command above builds GraphAr for Spark 3.5. To build it for another Spark release line, use its Maven profile, for example:
 
 ```bash
-mvn clean package -DskipTests -P datasources-33
+mvn clean package -DskipTests -P spark-4.3
 ```
 
-After compilation, a similar file *graphar-x.x.x-SNAPSHOT-shaded.jar* is generated in the directory *spark/graphar/target/*.
+### Supported Spark versions
+
+GraphAr supports the Apache Spark release lines that are maintained upstream (see the
+[Spark versioning policy](https://spark.apache.org/versioning-policy.html)), built against
+the latest patch release of each line. When a line reaches its end of life upstream, it is
+dropped from GraphAr; when a new line is released, it is added.
+
+| Maven profile | Spark | Scala | Java |
+|---------------|-------|-------|------|
+| `spark-3.5` (default) | 3.5.10 | 2.12 | 11+ (17 for the build) |
+| `spark-4.1` | 4.1.4 | 2.13 | 17+ |
+| `spark-4.2` | 4.2.1 | 2.13 | 17+ |
+| `spark-4.3` | 4.3.0 | 2.13 | 17+ |
+
+The library uses the public Data Source V2 API and a few stable internals (the built-in file
+formats). Code that differs between Spark lines goes to `graphar/src/main/scala-spark-<shim>`
+(`3.5` or `4`), which the profile adds to the build.
+
+After compilation, a similar file *graphar-commons-x.x.x-SNAPSHOT-shaded.jar* is generated in the directory *spark/graphar/target/*. The examples (Neo4j, Nebula, LDBC sample) are built into *spark/examples/target/graphar-spark-examples-x.x.x-SNAPSHOT-shaded.jar* with the `spark-3.5` profile only, because the Neo4j and Nebula connectors they use are published for Spark 3 only.
 
 Please refer to the [building steps](https://github.com/apache/incubator-graphar/tree/main/spark) for more details.
 
@@ -102,6 +120,58 @@ val edge_df_src_dst_index = IndexGenerator.generateDstIndexForEdgesFromMapping(e
 ```
 
 See [TestIndexGenerator.scala][test-index-generator] for the complete example.
+
+### The `graphar` data source
+
+The `graphar` DataSource V2 reads and writes one group of a dataset per table:
+
+- a vertex type with some or all of its property groups (`vertexType`);
+- one adjacency list of an edge type with some or all of its property groups
+  (`srcType`, `edgeType`, `dstType`, `adjListType`).
+
+The metadata comes from the graph YAML (`path`), or inline from the content of
+a vertex or edge YAML (`vertexInfo` / `edgeInfo`) together with the dataset
+root (`root`). The chunk layout (paths, chunk boundaries, offsets) is computed
+by the GraphAr Java SDK; the files are written by Spark's own Parquet, ORC, CSV
+and JSON writers.
+
+```scala
+// read: one Spark partition per vertex chunk; the id comes from the row position
+val people = spark.read.format("graphar")
+  .option("path", "s3a://bucket/ldbc/ldbc_sample.graph.yml")
+  .option("vertexType", "person")
+  .option("propertyGroups", "firstName_lastName_gender") // default: all
+  .load()
+
+// write: one Spark job per call
+edges // _graphArSrcIndex, _graphArDstIndex, properties...
+  .withColumn("_graphArVertexChunkIndex", floor(col("_graphArSrcIndex") / 100))
+  .write.format("graphar")
+  .option("path", "s3a://bucket/ldbc/ldbc_sample.graph.yml")
+  .option("srcType", "person").option("edgeType", "knows").option("dstType", "person")
+  .option("adjListType", "ordered_by_source")
+  .mode("overwrite")
+  .save()
+```
+
+A write needs the `_graphArVertexChunkIndex` column: the vertex chunk of the
+vertex, or of the aligned endpoint of the edge. Spark clusters the rows by it
+and sorts them, and every task streams whole vertex chunks or edge parts into
+files, so the number of Spark jobs does not depend on the number of chunks.
+Vertex ids must be dense, from 0 to the vertex count minus 1. Only
+`mode("overwrite")` is supported.
+
+| Option | Meaning |
+|---|---|
+| `propertyGroups` | Comma-separated group names (prefix without `/`). Empty selects none. |
+| `alignedVertexCount` | Edge write: number of aligned vertices; default from the vertex type's `vertex_count`. |
+| `writeAdjList` | Edge write: `false` writes only property groups, row-aligned with an adjacency list written from the same input. |
+| `vertexCount` | Vertex write: expected number of vertices. |
+| `withEdgeIndex` | Edge read: add `_graphArEdgeIndex`, the global edge position. |
+| `numPartitions` | Write: number of write tasks. |
+| `format.*` | Passed to the physical format, e.g. `format.compression`. |
+
+The writer and reader classes below are built on this data source.
 
 ### Writer
 
