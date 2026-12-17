@@ -148,6 +148,8 @@ Take the "person knows person" edges to illustrate. Suppose the vertex chunk siz
 
 GraphAr uses two kinds of files to store a graph: a group of Yaml files to describe metadata information; and data files to store actual data for vertices and edges.  
 
+A reader must ignore the fields of a Yaml file that it does not know. This makes it possible to add optional fields to a format version. A change that older readers must not ignore requires a new format version, such as `gar/v2`.
+
 ### Graph Information File
 
 A graph information file which named "\<name\>.graph.yml" describes the meta information for a graph whose name is \<name\>. The content of this file includes:
