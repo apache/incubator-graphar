@@ -55,18 +55,13 @@ object FileSystem {
       aggNumListOfEdgeChunk: Option[Array[Long]]
   ): Unit = {
     val spark = dataFrame.sparkSession
-    // TODO: Make the hard-code setting to configurable
-    spark.conf.set("mapreduce.fileoutputcommitter.marksuccessfuljobs", "false")
-    spark.conf.set("parquet.enable.summary-metadata", "false")
-    spark.conf.set("spark.sql.orc.compression.codec", "zstd")
-    spark.conf.set("spark.sql.parquet.compression.codec", "zstd")
     // first check the outputPrefix exists, if not, create it
     val path = new Path(outputPrefix)
+    // the FileSystem instance is cached and shared: never close it
     val fs = path.getFileSystem(spark.sparkContext.hadoopConfiguration)
     if (!fs.exists(path)) {
       fs.mkdirs(path)
     }
-    fs.close()
 
     // write offset chunks DataFrame
     if (!offsetStartChunkIndex.isEmpty) {
@@ -126,7 +121,6 @@ object FileSystem {
     // consistent with c++ library, convert to little-endian
     output.writeLong(java.lang.Long.reverseBytes(value))
     output.close()
-    fs.close()
   }
 
   /**
@@ -145,7 +139,7 @@ object FileSystem {
     val input = fs.open(path)
     // consistent with c++ library, little-endian in file, convert to big-endian
     val num = java.lang.Long.reverseBytes(input.readLong())
-    fs.close()
+    input.close()
     return num
   }
 }

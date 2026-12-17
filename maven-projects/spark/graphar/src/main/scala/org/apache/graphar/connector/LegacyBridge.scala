@@ -1,0 +1,114 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.graphar.connector
+
+import java.net.URI
+
+import scala.collection.JavaConverters._
+
+import org.apache.graphar.{
+  AdjListType => LegacyAdjListType,
+  EdgeInfo => LegacyEdgeInfo,
+  PropertyGroup => LegacyPropertyGroup,
+  VertexInfo => LegacyVertexInfo
+}
+import org.apache.graphar.info.PropertyGroup
+import org.apache.spark.sql.{DataFrame, DataFrameReader, SparkSession}
+import org.apache.spark.sql.functions.{col, floor}
+
+/**
+ * Bridges the legacy Scala metadata classes to the `graphar` data source: the
+ * legacy info is dumped to YAML and parsed by the Java SDK, so the layout is
+ * computed in one place.
+ */
+object LegacyBridge {
+
+  private def sdkGroupName(
+      sdkGroups: Seq[PropertyGroup],
+      legacy: LegacyPropertyGroup
+  ): String = {
+    val names = legacy.getProperties.asScala.map(_.getName).toSeq
+    sdkGroups
+      .find(_.getPropertyList.asScala.map(_.getName).toSeq == names)
+      .map(GroupNames.name)
+      .getOrElse(
+        throw new IllegalArgumentException(
+          s"Property group (${names.mkString(", ")}) is not declared."
+        )
+      )
+  }
+
+  def vertexOptions(
+      prefix: String,
+      info: LegacyVertexInfo,
+      groups: Seq[LegacyPropertyGroup]
+  ): Map[String, String] = {
+    val yaml = info.dump()
+    val sdk = new InlineGraphInfoLoader(yaml)
+      .loadVertexInfo(URI.create("legacy.vertex.yml"))
+    val sdkGroups = sdk.getPropertyGroups.asScala.toSeq
+    Map(
+      GraphArOptions.VertexInfo -> yaml,
+      GraphArOptions.Root -> prefix,
+      GraphArOptions.PropertyGroups -> groups
+        .map(sdkGroupName(sdkGroups, _))
+        .mkString(",")
+    )
+  }
+
+  def edgeOptions(
+      prefix: String,
+      info: LegacyEdgeInfo,
+      adjList: LegacyAdjListType.Value,
+      groups: Seq[LegacyPropertyGroup]
+  ): Map[String, String] = {
+    val yaml = info.dump()
+    val sdk = new InlineGraphInfoLoader(yaml)
+      .loadEdgeInfo(URI.create("legacy.edge.yml"))
+    val sdkGroups = sdk.getPropertyGroups.asScala.toSeq
+    Map(
+      GraphArOptions.EdgeInfo -> yaml,
+      GraphArOptions.Root -> prefix,
+      GraphArOptions.AdjListType -> LegacyAdjListType.AdjListTypeToString(
+        adjList
+      ),
+      GraphArOptions.PropertyGroups -> groups
+        .map(sdkGroupName(sdkGroups, _))
+        .mkString(",")
+    )
+  }
+
+  def reader(
+      spark: SparkSession,
+      options: Map[String, String]
+  ): DataFrameReader =
+    spark.read.format("graphar").options(options)
+
+  /** Adds the vertex chunk column that a `graphar` write requires. */
+  def withChunkColumn(
+      df: DataFrame,
+      idColumn: String,
+      chunkSize: Long
+  ): DataFrame =
+    df.withColumn(
+      GraphArColumns.VertexChunkIndex,
+      floor(col(idColumn) / chunkSize)
+    )
+}

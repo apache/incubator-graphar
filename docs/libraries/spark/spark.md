@@ -103,6 +103,58 @@ val edge_df_src_dst_index = IndexGenerator.generateDstIndexForEdgesFromMapping(e
 
 See [TestIndexGenerator.scala][test-index-generator] for the complete example.
 
+### The `graphar` data source
+
+The `graphar` DataSource V2 reads and writes one group of a dataset per table:
+
+- a vertex type with some or all of its property groups (`vertexType`);
+- one adjacency list of an edge type with some or all of its property groups
+  (`srcType`, `edgeType`, `dstType`, `adjListType`).
+
+The metadata comes from the graph YAML (`path`), or inline from the content of
+a vertex or edge YAML (`vertexInfo` / `edgeInfo`) together with the dataset
+root (`root`). The chunk layout (paths, chunk boundaries, offsets) is computed
+by the GraphAr Java SDK; the files are written by Spark's own Parquet, ORC, CSV
+and JSON writers.
+
+```scala
+// read: one Spark partition per vertex chunk; the id comes from the row position
+val people = spark.read.format("graphar")
+  .option("path", "s3a://bucket/ldbc/ldbc_sample.graph.yml")
+  .option("vertexType", "person")
+  .option("propertyGroups", "firstName_lastName_gender") // default: all
+  .load()
+
+// write: one Spark job per call
+edges // _graphArSrcIndex, _graphArDstIndex, properties...
+  .withColumn("_graphArVertexChunkIndex", floor(col("_graphArSrcIndex") / 100))
+  .write.format("graphar")
+  .option("path", "s3a://bucket/ldbc/ldbc_sample.graph.yml")
+  .option("srcType", "person").option("edgeType", "knows").option("dstType", "person")
+  .option("adjListType", "ordered_by_source")
+  .mode("overwrite")
+  .save()
+```
+
+A write needs the `_graphArVertexChunkIndex` column: the vertex chunk of the
+vertex, or of the aligned endpoint of the edge. Spark clusters the rows by it
+and sorts them, and every task streams whole vertex chunks or edge parts into
+files, so the number of Spark jobs does not depend on the number of chunks.
+Vertex ids must be dense, from 0 to the vertex count minus 1. Only
+`mode("overwrite")` is supported.
+
+| Option | Meaning |
+|---|---|
+| `propertyGroups` | Comma-separated group names (prefix without `/`). Empty selects none. |
+| `alignedVertexCount` | Edge write: number of aligned vertices; default from the vertex type's `vertex_count`. |
+| `writeAdjList` | Edge write: `false` writes only property groups, row-aligned with an adjacency list written from the same input. |
+| `vertexCount` | Vertex write: expected number of vertices. |
+| `withEdgeIndex` | Edge read: add `_graphArEdgeIndex`, the global edge position. |
+| `numPartitions` | Write: number of write tasks. |
+| `format.*` | Passed to the physical format, e.g. `format.compression`. |
+
+The writer and reader classes below are built on this data source.
+
 ### Writer
 
 The GraphAr Spark writer provides the necessary Spark interfaces to write DataFrames into GraphAr formatted files in a batch-import fashion. With the VertexWriter, users can specify a particular property group to be written into its corresponding chunks, or choose to write all property groups. For edge chunks, besides the meta data (edge info), the adjList type should also be specified. The adjList/properties can be written alone, or alternatively, all adjList, properties, and the offset (for CSR and CSC format) chunks can be written simultaneously.

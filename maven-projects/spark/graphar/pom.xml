@@ -42,6 +42,16 @@
             <version>${graphar.version}</version>
         </dependency>
         <dependency>
+            <groupId>org.apache.graphar</groupId>
+            <artifactId>graphar-info</artifactId>
+            <version>${graphar.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.graphar</groupId>
+            <artifactId>graphar-core</artifactId>
+            <version>${graphar.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.apache.spark</groupId>
             <artifactId>spark-core_${scala.binary.version}</artifactId>
             <version>${spark.version}</version>

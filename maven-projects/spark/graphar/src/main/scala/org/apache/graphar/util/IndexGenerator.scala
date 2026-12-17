@@ -21,103 +21,70 @@ package org.apache.graphar.util
 
 import org.apache.graphar.GeneralParams
 
-import org.apache.spark.sql.types._
 import org.apache.spark.sql.DataFrame
-import org.apache.spark.sql.Row
-
-import scala.collection.SortedMap
+import org.apache.spark.sql.functions._
 
 /**
- * IndexGenerator is an object to help generating the indices for vertex/edge
- * DataFrames.
+ * Helpers that assign dense GraphAr ids and translate edge endpoints to them.
+ *
+ * Ids are the position of a row in the input: partition by partition, row by
+ * row. The input must produce the same rows in the same partitions every time
+ * it is computed, so cache or checkpoint inputs that come from a
+ * non-deterministic source.
  */
 object IndexGenerator {
 
-  // index helper for the vertex DataFrame
+  private val RowIdBits = 33 // monotonically_increasing_id: pid << 33 | row
 
   /**
-   * Generate a vertex index mapping from the primary key, the result DataFrame
-   * contains two columns: vertex index & primary key
-   *
-   * @param vertexDf
-   *   input vertex DataFrame.
-   * @param primaryKey
-   *   the primary key of vertex
-   * @return
-   *   a DataFrame contains two columns: vertex index & primary key.
+   * Adds a dense, zero-based id column as the first column, replacing a column
+   * of the same name. One small job counts the rows of every partition; no row
+   * goes through the RDD API.
    */
+  def withDenseIndex(input: DataFrame, indexColumn: String): DataFrame = {
+    // an existing index column is replaced, not duplicated
+    val df = input.drop(indexColumn)
+    val spark = df.sparkSession
+    val rowId = "_graphar_row_id"
+    val partition = "_graphar_partition"
+    val tagged = df
+      .withColumn(rowId, monotonically_increasing_id())
+      .withColumn(partition, shiftright(col(rowId), RowIdBits))
+    val counts = tagged
+      .groupBy(partition)
+      .count()
+      .collect()
+      .map(r => r.getLong(0) -> r.getLong(1))
+      .sortBy(_._1)
+    val starts = counts.scanLeft(0L)(_ + _._2).zip(counts).map {
+      case (start, (pid, _)) => (pid, start)
+    }
+    val startDf = spark
+      .createDataFrame(starts.toSeq)
+      .toDF(partition, "_graphar_start")
+    val mask = (1L << RowIdBits) - 1
+    tagged
+      .join(broadcast(startDf), partition)
+      .select(
+        (col("_graphar_start") + (col(rowId).bitwiseAND(mask)))
+          .as(indexColumn) +: df.columns.map(c => tagged(s"`$c`")): _*
+      )
+  }
+
+  // index helper for the vertex DataFrame
+
   def constructVertexIndexMapping(
       vertexDf: DataFrame,
       primaryKey: String
-  ): DataFrame = {
-    val spark = vertexDf.sparkSession
-    val schema = vertexDf.schema
-    val id_index = schema.fieldIndex(primaryKey)
-    val mapping_schema = StructType(
-      Seq(
-        StructField(GeneralParams.vertexIndexCol, LongType),
-        schema.apply(id_index)
-      )
+  ): DataFrame =
+    withDenseIndex(
+      vertexDf.select(col(s"`$primaryKey`")),
+      GeneralParams.vertexIndexCol
     )
-    val rdd = vertexDf.rdd
-    val counts = rdd
-      .mapPartitionsWithIndex(
-        (i, ps) => Array((i, ps.size)).iterator,
-        preservesPartitioning = true
-      )
-      .collectAsMap()
-    val aggregatedCounts = SortedMap(counts.toSeq: _*)
-      .foldLeft((0L, Map.empty[Int, Long])) { case ((total, map), (i, c)) =>
-        (total + c, map + (i -> total))
-      }
-      ._2
-    val broadcastedCounts = spark.sparkContext.broadcast(aggregatedCounts)
-    val mapping = rdd.mapPartitionsWithIndex((i, ps) => {
-      val start = broadcastedCounts.value(i)
-      for { (p, j) <- ps.zipWithIndex } yield Row(start + j, p(id_index))
-    })
-    spark
-      .createDataFrame(mapping, mapping_schema)
       .withColumnRenamed(primaryKey, GeneralParams.primaryCol)
-  }
 
-  /**
-   * Add a column contains vertex index to DataFrame
-   *
-   * @param vertexDf
-   *   the input vertex DataFrame.
-   * @return
-   *   DataFrame that contains a new vertex index column.
-   */
-  def generateVertexIndexColumn(vertexDf: DataFrame): DataFrame = {
-    val spark = vertexDf.sparkSession
-    val schema = vertexDf.schema
-    val schema_with_index = StructType(
-      StructType(
-        Seq(StructField(GeneralParams.vertexIndexCol, LongType))
-      ) ++ schema
-    )
-    val rdd = vertexDf.rdd
-    val counts = rdd
-      .mapPartitionsWithIndex(
-        (i, ps) => Array((i, ps.size)).iterator,
-        preservesPartitioning = true
-      )
-      .collectAsMap()
-    val aggregatedCounts = SortedMap(counts.toSeq: _*)
-      .foldLeft((0L, Map.empty[Int, Long])) { case ((total, map), (i, c)) =>
-        (total + c, map + (i -> total))
-      }
-      ._2
-    val broadcastedCounts = spark.sparkContext.broadcast(aggregatedCounts)
-    val rdd_with_index = rdd.mapPartitionsWithIndex((i, ps) => {
-      val start = broadcastedCounts.value(i)
-      for { (p, j) <- ps.zipWithIndex } yield Row.fromSeq(
-        Seq(start + j) ++ p.toSeq
-      )
-    })
-    spark.createDataFrame(rdd_with_index, schema_with_index)
-  }
+  def generateVertexIndexColumn(vertexDf: DataFrame): DataFrame =
+    withDenseIndex(vertexDf, GeneralParams.vertexIndexCol)
 
   def generateVertexIndexColumnAndIndexMapping(
       vertexDf: DataFrame,
@@ -125,95 +92,62 @@ object IndexGenerator {
   ): (DataFrame, DataFrame) = {
     val primary_key: String =
       if (primaryKey == "") vertexDf.columns(0) else primaryKey
-    val spark = vertexDf.sparkSession
-
     val df_with_index = generateVertexIndexColumn(vertexDf)
-    df_with_index.createOrReplaceTempView("vertex_table")
-    val indexCol = GeneralParams.vertexIndexCol;
-    val primaryCol = GeneralParams.primaryCol;
-    val index_mapping = spark.sql(
-      f"select `$indexCol`, `$primary_key` as `$primaryCol` from vertex_table"
+    val index_mapping = df_with_index.select(
+      col(GeneralParams.vertexIndexCol),
+      col(s"`$primary_key`").as(GeneralParams.primaryCol)
     )
-    return (df_with_index, index_mapping)
+    (df_with_index, index_mapping)
   }
 
   // index helper for the Edge DataFrame
 
-  /** Add a column contains edge index to input edge DataFrame. */
-  def generateEdgeIndexColumn(edgeDf: DataFrame): DataFrame = {
-    val spark = edgeDf.sparkSession
-    val schema = edgeDf.schema
-    val schema_with_index = StructType(
-      StructType(
-        Seq(StructField(GeneralParams.edgeIndexCol, LongType))
-      ) ++ schema
+  def generateEdgeIndexColumn(edgeDf: DataFrame): DataFrame =
+    withDenseIndex(edgeDf, GeneralParams.edgeIndexCol)
+
+  private def endpointFromMapping(
+      edgeDf: DataFrame,
+      columnName: String,
+      indexMapping: DataFrame,
+      indexColumn: String
+  ): DataFrame = {
+    val mapping = indexMapping.select(
+      col(GeneralParams.vertexIndexCol).as(indexColumn),
+      col(GeneralParams.primaryCol).as("_graphar_key")
     )
-    val rdd = edgeDf.rdd
-    val counts = rdd
-      .mapPartitionsWithIndex(
-        (i, ps) => Array((i, ps.size)).iterator,
-        preservesPartitioning = true
+    edgeDf
+      .join(mapping, edgeDf(s"`$columnName`") === mapping("_graphar_key"))
+      .select(
+        col(indexColumn) +: edgeDf.columns
+          .filter(_ != columnName)
+          .map(c => edgeDf(s"`$c`")): _*
       )
-      .collectAsMap()
-    val aggregatedCounts = SortedMap(counts.toSeq: _*)
-      .foldLeft((0L, Map.empty[Int, Long])) { case ((total, map), (i, c)) =>
-        (total + c, map + (i -> total))
-      }
-      ._2
-    val broadcastedCounts = spark.sparkContext.broadcast(aggregatedCounts)
-    val rdd_with_index = rdd.mapPartitionsWithIndex((i, ps) => {
-      val start = broadcastedCounts.value(i)
-      for { (p, j) <- ps.zipWithIndex } yield Row.fromSeq(
-        Seq(start + j) ++ p.toSeq
-      )
-    })
-    spark.createDataFrame(rdd_with_index, schema_with_index)
   }
 
-  /** Join the edge table with the vertex index mapping for source column. */
   def generateSrcIndexForEdgesFromMapping(
       edgeDf: DataFrame,
       srcColumnName: String,
       srcIndexMapping: DataFrame
-  ): DataFrame = {
-    val spark = edgeDf.sparkSession
-    srcIndexMapping.createOrReplaceTempView("src_vertex")
-    edgeDf.createOrReplaceTempView("edge")
-    val srcCol = GeneralParams.srcIndexCol;
-    val indexCol = GeneralParams.vertexIndexCol;
-    val srcPrimaryKey = GeneralParams.primaryCol;
-    val trans_df = spark.sql(
-      f"select src_vertex.`$indexCol` as `$srcCol`, edge.* from edge inner join src_vertex on src_vertex.`$srcPrimaryKey`=edge.`$srcColumnName`"
+  ): DataFrame =
+    endpointFromMapping(
+      edgeDf,
+      srcColumnName,
+      srcIndexMapping,
+      GeneralParams.srcIndexCol
     )
-    // drop the old src id col
-    trans_df.drop(srcColumnName)
-  }
 
-  /**
-   * Join the edge table with the vertex index mapping for destination column.
-   */
   def generateDstIndexForEdgesFromMapping(
       edgeDf: DataFrame,
       dstColumnName: String,
       dstIndexMapping: DataFrame
-  ): DataFrame = {
-    val spark = edgeDf.sparkSession
-    dstIndexMapping.createOrReplaceTempView("dst_vertex")
-    edgeDf.createOrReplaceTempView("edges")
-    val dstCol = GeneralParams.dstIndexCol;
-    val indexCol = GeneralParams.vertexIndexCol;
-    val dstPrimaryKey = GeneralParams.primaryCol;
-    val trans_df = spark.sql(
-      f"select dst_vertex.`$indexCol` as `$dstCol`, edges.* from edges inner join dst_vertex on dst_vertex.`$dstPrimaryKey`=edges.`$dstColumnName`"
+  ): DataFrame =
+    endpointFromMapping(
+      edgeDf,
+      dstColumnName,
+      dstIndexMapping,
+      GeneralParams.dstIndexCol
     )
-    // drop the old dst id col
-    trans_df.drop(dstColumnName)
-  }
 
-  /**
-   * Join the edge table with the vertex index mapping for source & destination
-   * columns.
-   */
   def generateSrcAndDstIndexForEdgesFromMapping(
       edgeDf: DataFrame,
       srcColumnName: String,
@@ -233,55 +167,46 @@ object IndexGenerator {
     )
   }
 
-  /** Assumes that the first and second columns are the src and dst columns */
   def generateSrcAndDstIndexForEdgesFromMapping(
       edgeDf: DataFrame,
       srcIndexMapping: DataFrame,
       dstIndexMapping: DataFrame
-  ): DataFrame = {
-    val srcColName: String = edgeDf.columns(0)
-    val dstColName: String = edgeDf.columns(1)
-    val df_with_src_index =
-      generateSrcIndexForEdgesFromMapping(edgeDf, srcColName, srcIndexMapping)
-    generateDstIndexForEdgesFromMapping(
-      df_with_src_index,
-      dstColName,
+  ): DataFrame =
+    generateSrcAndDstIndexForEdgesFromMapping(
+      edgeDf,
+      edgeDf.columns(0),
+      edgeDf.columns(1),
+      srcIndexMapping,
       dstIndexMapping
     )
-  }
 
-  /** Construct vertex index for source column. */
   def generateSrcIndexForEdges(
       edgeDf: DataFrame,
       srcColumnName: String
   ): DataFrame = {
-    val srcDf = edgeDf.select(srcColumnName).distinct()
+    val srcDf = edgeDf.select(col(s"`$srcColumnName`")).distinct()
     val srcIndexMapping = constructVertexIndexMapping(srcDf, srcColumnName)
     generateSrcIndexForEdgesFromMapping(edgeDf, srcColumnName, srcIndexMapping)
   }
 
-  /** Construct vertex index for destination column. */
   def generateDstIndexForEdges(
       edgeDf: DataFrame,
       dstColumnName: String
   ): DataFrame = {
-    val dstDf = edgeDf.select(dstColumnName).distinct()
+    val dstDf = edgeDf.select(col(s"`$dstColumnName`")).distinct()
     val dstIndexMapping = constructVertexIndexMapping(dstDf, dstColumnName)
     generateDstIndexForEdgesFromMapping(edgeDf, dstColumnName, dstIndexMapping)
   }
 
-  /** Union and construct vertex index for source & destination columns. */
   def generateSrcAndDstIndexUnitedlyForEdges(
       edgeDf: DataFrame,
       srcColumnName: String,
       dstColumnName: String
   ): DataFrame = {
-    val srcDf = edgeDf.select(srcColumnName)
-    val dstDf = edgeDf.select(dstColumnName)
-    val primaryKey = GeneralParams.primaryCol;
-    val vertexDf = srcDf
-      .withColumnRenamed(srcColumnName, primaryKey)
-      .union(dstDf.withColumnRenamed(dstColumnName, primaryKey))
+    val primaryKey = GeneralParams.primaryCol
+    val vertexDf = edgeDf
+      .select(col(s"`$srcColumnName`").as(primaryKey))
+      .union(edgeDf.select(col(s"`$dstColumnName`").as(primaryKey)))
       .distinct()
     val vertexIndexMapping = constructVertexIndexMapping(vertexDf, primaryKey)
     generateSrcAndDstIndexForEdgesFromMapping(
