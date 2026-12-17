@@ -1056,4 +1056,23 @@ TEST_CASE_METHOD(GlobalFixture, "JSON_TEST") {
     }
   }
 }
+TEST_CASE_METHOD(GlobalFixture, "DefaultChunkReadOfCsvVertexProperties") {
+  auto graph_info =
+      GraphInfo::Load(test_data_dir + "/ldbc_sample/csv/ldbc_sample.graph.yml")
+          .value();
+  auto group =
+      graph_info->GetVertexInfo("person")->GetPropertyGroup("firstName");
+  REQUIRE(group->GetFileType() == FileType::CSV);
+
+  for (auto version : {GetChunkVersion::AUTO, GetChunkVersion::V2}) {
+    auto reader =
+        VertexPropertyArrowChunkReader::Make(graph_info, "person", group)
+            .value();
+    auto result = reader->GetChunk(version);
+    REQUIRE(result.status().ok());
+    REQUIRE(result.value()->num_rows() == 100);
+    REQUIRE(result.value()->GetColumnByName("firstName") != nullptr);
+  }
+}
+
 }  // namespace graphar
