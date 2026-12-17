@@ -54,6 +54,10 @@ public final class ValidationIssue {
         OFFSET_NOT_MONOTONIC,
         /** The last offset of an offset chunk differs from the edge count of its partition. */
         OFFSET_EDGE_COUNT_MISMATCH,
+        /** A warning: offsets are stored as INT32, as older versions of the Spark library do. */
+        LEGACY_INT32_OFFSETS,
+        /** A warning: the last offset chunk is padded to the vertex chunk size plus one. */
+        LEGACY_PADDED_OFFSETS,
         /** An unordered adjacency list publishes an offset chunk. */
         UNEXPECTED_OFFSET_FILE,
         /** An adjacency row references a vertex outside the declared vertex count. */
@@ -61,7 +65,16 @@ public final class ValidationIssue {
         /** An adjacency row is stored in a partition its aligned vertex does not belong to. */
         ADJACENCY_MISPLACED,
         /** An ordered adjacency list is not sorted by its aligned endpoint. */
-        ADJACENCY_NOT_ORDERED
+        ADJACENCY_NOT_ORDERED;
+
+        /**
+         * Tells whether the finding describes an older layout that readers still have to accept.
+         *
+         * @return {@code true} for a warning, {@code false} for a defect of the dataset
+         */
+        public boolean isWarning() {
+            return this == LEGACY_INT32_OFFSETS || this == LEGACY_PADDED_OFFSETS;
+        }
     }
 
     private final Kind kind;
