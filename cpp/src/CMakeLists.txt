@@ -87,8 +87,8 @@ if(BUILD_ARROW_FROM_SOURCE)
   get_target_property(graphar_bundled_dependencies_path graphar_bundled_dependencies
                       IMPORTED_LOCATION)
   if(GRAPHAR_INSTALL)
-    install(FILES ${CMAKE_BINARY_DIR}/${graphar_bundled_dependencies_path}
-                  ${INSTALL_IS_OPTIONAL} DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES ${graphar_bundled_dependencies_path} ${INSTALL_IS_OPTIONAL}
+            DESTINATION ${CMAKE_INSTALL_LIBDIR})
   endif()
   string(APPEND ARROW_PC_LIBS_PRIVATE " -lgraphar_bundled_dependencies")
   list(INSERT ARROW_STATIC_INSTALL_INTERFACE_LIBS 0 "graphar_bundled_dependencies")
