@@ -20,41 +20,12 @@
 package org.apache.graphar.writer
 
 import org.apache.graphar.connector.{GraphArOptions, LegacyBridge}
-import org.apache.graphar.util.{ChunkPartitioner, FileSystem, IndexGenerator}
 import org.apache.graphar.{GeneralParams, PropertyGroup, VertexInfo}
-import org.apache.spark.sql.types._
-import org.apache.spark.sql.functions._
-import org.apache.spark.sql.{DataFrame, Row}
-import org.apache.spark.sql.types.{LongType, StructField}
+import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.functions.col
+import org.apache.spark.sql.types.LongType
 
 import scala.collection.JavaConverters._
-import scala.collection.convert.ImplicitConversions.`collection AsScalaIterable`
-
-/** Helper object for VertexWriter class. */
-object VertexWriter {
-  private def repartitionAndSort(
-      vertexDf: DataFrame,
-      chunkSize: Long,
-      vertexNum: Long
-  ): DataFrame = {
-    val vertexDfWithIndex = vertexDf.schema.exists(f =>
-      f.name == GeneralParams.vertexIndexCol && f.dataType == LongType
-    ) match {
-      case true => vertexDf
-      case _    => IndexGenerator.generateVertexIndexColumn(vertexDf)
-    }
-    val vertex_df_schema = vertexDfWithIndex.schema
-    val index = vertex_df_schema.fieldIndex(GeneralParams.vertexIndexCol)
-    val partition_num = ((vertexNum + chunkSize - 1) / chunkSize).toInt
-    val rdd =
-      vertexDfWithIndex.rdd.map(row => (row(index).asInstanceOf[Long], row))
-
-    // repartition
-    val partitioner = new ChunkPartitioner(partition_num, chunkSize)
-    val chunks_rdd = rdd.repartitionAndSortWithinPartitions(partitioner).values
-    vertexDf.sparkSession.createDataFrame(chunks_rdd, vertex_df_schema)
-  }
-}
 
 /**
  * Writer for vertex DataFrame.
@@ -87,12 +58,6 @@ class VertexWriter(
   validate()
   private val vertexNum: Long =
     if (numVertices < 0) vertexDf.count else numVertices
-
-  private lazy val chunks: DataFrame = VertexWriter.repartitionAndSort(
-    vertexDf,
-    vertexInfo.getChunk_size(),
-    vertexNum
-  )
 
   private def validate(): Unit = {
     // check if vertex DataFrame contains the index_field
@@ -143,40 +108,32 @@ class VertexWriter(
   def writeVertexProperties(): Unit =
     write(vertexInfo.getProperty_groups().asScala.toSeq)
 
+  /**
+   * Writes the labels of the vertices from the array column `:LABEL`, as one
+   * boolean column per label, in one job of the `graphar` data source.
+   */
   def writeVertexLabels(): Unit = {
     if (vertexInfo.labels.isEmpty) {
       throw new IllegalArgumentException(
         "vertex does not have labels."
       )
     }
-
-    // write out the chunks
-    val output_prefix = prefix + vertexInfo.prefix + "/labels"
-    val labels_list = vertexInfo.labels.toSeq
-    val label_num = labels_list.length
-    val labels_list_rdd =
-      chunks.select(col(GeneralParams.kLabelCol)).rdd.map { row =>
-        val labels = row.getSeq(0)
-        val bools = new Array[Boolean](label_num)
-        var i = 0
-        while (i < label_num) {
-          bools(i) = labels.contains(labels_list(i))
-          i += 1
-        }
-        Row.fromSeq(bools)
-      }
-    val schema = StructType(
-      labels_list.map(label =>
-        StructField(label, BooleanType, nullable = false)
+    val labels = vertexInfo.labels.asScala.toSeq
+    val labelDf = vertexDf.select(
+      (col(GeneralParams.vertexIndexCol) +:
+        LegacyBridge.labelsToColumns(GeneralParams.kLabelCol, labels)): _*
+    )
+    LegacyBridge
+      .withChunkColumn(
+        labelDf,
+        GeneralParams.vertexIndexCol,
+        vertexInfo.getChunk_size()
       )
-    )
-    val labelDf = vertexDf.sparkSession.createDataFrame(labels_list_rdd, schema)
-    FileSystem.writeDataFrame(
-      labelDf,
-      "parquet",
-      output_prefix,
-      None,
-      None
-    )
+      .write
+      .format(LegacyBridge.Format)
+      .options(LegacyBridge.labelOptions(prefix, vertexInfo))
+      .option(GraphArOptions.VertexCount, vertexNum)
+      .mode("overwrite")
+      .save()
   }
 }

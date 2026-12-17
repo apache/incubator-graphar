@@ -19,86 +19,11 @@
 
 package org.apache.graphar.util
 
-import org.json4s._
-import org.json4s.jackson.Serialization.write
-
-import org.apache.spark.sql.DataFrame
 import org.apache.hadoop.fs.Path
 import org.apache.hadoop.conf.Configuration
 
-import org.apache.graphar.GeneralParams
-
-/** Helper object to write DataFrame to chunk files */
+/** Helpers to read and write the control files of GraphAr. */
 object FileSystem {
-
-  /**
-   * Write input DataFrame to output path with certain file format.
-   *
-   * @param dataFrame
-   *   DataFrame to write out.
-   * @param fileType
-   *   output file format type, the value could be csv|parquet|orc.
-   * @param outputPrefix
-   *   output path prefix.
-   * @param offsetStartChunkIndex[Optional]
-   *   the start index of offset chunk, if not empty, that means writing a
-   *   offset DataFrame.
-   * @param aggNumListOfEdgeChunk[Optional]
-   *   the aggregated number list of edge chunk, if not empty, that means
-   *   writing a edge DataFrame.
-   */
-  def writeDataFrame(
-      dataFrame: DataFrame,
-      fileType: String,
-      outputPrefix: String,
-      offsetStartChunkIndex: Option[Int],
-      aggNumListOfEdgeChunk: Option[Array[Long]]
-  ): Unit = {
-    val spark = dataFrame.sparkSession
-    // first check the outputPrefix exists, if not, create it
-    val path = new Path(outputPrefix)
-    // the FileSystem instance is cached and shared: never close it
-    val fs = path.getFileSystem(spark.sparkContext.hadoopConfiguration)
-    if (!fs.exists(path)) {
-      fs.mkdirs(path)
-    }
-
-    // write offset chunks DataFrame
-    if (!offsetStartChunkIndex.isEmpty) {
-      return dataFrame.write
-        .mode("append")
-        .option("header", "true")
-        .option("fileFormat", fileType)
-        .option(
-          GeneralParams.offsetStartChunkIndexKey,
-          offsetStartChunkIndex.get
-        )
-        .format("org.apache.graphar.datasources.GarDataSource")
-        .save(outputPrefix)
-    }
-    // write edge chunks DataFrame
-    if (!aggNumListOfEdgeChunk.isEmpty) {
-      implicit val formats =
-        DefaultFormats // initialize a default formats for json4s
-      return dataFrame.write
-        .mode("append")
-        .option("header", "true")
-        .option("fileFormat", fileType)
-        .option(
-          GeneralParams.aggNumListOfEdgeChunkKey,
-          write(aggNumListOfEdgeChunk.get)
-        )
-        .format("org.apache.graphar.datasources.GarDataSource")
-        .save(outputPrefix)
-    }
-    // write vertex chunks DataFrame
-    dataFrame.write
-      .mode("append")
-      .option("header", "true")
-      .option("fileFormat", fileType)
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .save(outputPrefix)
-  }
 
   /**
    * Write input value to output path.

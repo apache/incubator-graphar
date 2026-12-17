@@ -24,79 +24,24 @@ import org.scalatest.matchers.should.Matchers._
 
 class ReaderSuite extends BaseTestSuite {
 
-  test("read chunk files directly") {
-    val cond = "id < 1000"
-    // read vertex chunk files in Parquet
+  test("read chunk files directly with the built-in readers") {
+    // chunk files are plain parquet/orc/csv files without an extension
     val parquet_read_path = testData + "/ldbc_sample/parquet/vertex/person/id"
-    val df1 = spark.read
-      .option("fileFormat", "parquet")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(parquet_read_path)
-    // validate reading results
-    assert(df1.rdd.getNumPartitions == 10)
+    val df1 = spark.read.parquet(parquet_read_path)
     assert(df1.count() == 903)
-    var df_pd = df1.filter(cond)
+    assert(df1.filter("id < 1000").count() > 0)
 
-    /**
-     * ==Physical Plan==
-     * (1) Filter (isnotnull(id#0L) AND (id#0L < 1000))
-     * +- *(1) ColumnarToRow
-     * +- BatchScan[id#0L] GarScan DataFilters: [isnotnull(id#0L), (id#0L <
-     * 1000)], Format: gar, Location: InMemoryFileIndex(1
-     * paths)[file:/path/to/code/cpp/GraphAr/spark/src/test/resources/gar-test/l...,
-     * PartitionFilters: [], PushedFilters: [IsNotNull(id), LessThan(id,1000)],
-     * ReadSchema: struct<id:bigint>, PushedFilters: [IsNotNull(id),
-     * LessThan(id,1000)] RuntimeFilters: []
-     */
-    df_pd.explain()
-    df_pd.show()
-
-    // read vertex chunk files in Orc
     val orc_read_path = testData + "/ldbc_sample/orc/vertex/person/id"
-    val df2 = spark.read
-      .option("fileFormat", "orc")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(orc_read_path)
-    // validate reading results
-    val left = df2.rdd.collect()
-    val right = df1.rdd.collect()
-    left should contain theSameElementsAs right
-    df_pd = df1.filter(cond)
+    val df2 = spark.read.orc(orc_read_path)
+    df2.collect() should contain theSameElementsAs df1.collect()
 
-    /**
-     * ==Physical Plan==
-     * (1) Filter (isnotnull(id#0L) AND (id#0L < 1000))
-     * +- *(1) ColumnarToRow
-     * +- BatchScan[id#0L] GarScan DataFilters: [isnotnull(id#0L), (id#0L <
-     * 1000)], Format: gar, Location: InMemoryFileIndex(1
-     * paths)[file:/path/to/GraphAr/spark/src/test/resources/gar-test/l...,
-     * PartitionFilters: [], PushedFilters: [IsNotNull(id), LessThan(id,1000)],
-     * ReadSchema: struct<id:bigint>, PushedFilters: [IsNotNull(id),
-     * LessThan(id,1000)] RuntimeFilters: []
-     */
-    df_pd.explain()
-    df_pd.show()
-
-    // read adjList chunk files recursively in CSV
     val csv_read_path = testData +
       "/ldbc_sample/csv/edge/person_knows_person/ordered_by_source/adj_list"
     val df3 = spark.read
-      .option("fileFormat", "csv")
       .option("header", "true")
       .option("recursiveFileLookup", "true")
-      .format("org.apache.graphar.datasources.GarDataSource")
-      .load(csv_read_path)
-    // validate reading results
-    assert(df3.rdd.getNumPartitions == 11)
+      .csv(csv_read_path)
     assert(df3.count() == 6626)
-
-    // throw an exception for unsupported file formats
-    assertThrows[IllegalArgumentException](
-      spark.read
-        .option("fileFormat", "invalid")
-        .format("org.apache.graphar.datasources.GarDataSource")
-        .load(csv_read_path)
-    )
   }
 
   test("read vertex chunks") {

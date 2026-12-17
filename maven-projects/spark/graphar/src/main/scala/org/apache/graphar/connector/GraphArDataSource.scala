@@ -21,6 +21,7 @@ package org.apache.graphar.connector
 
 import java.util
 
+import org.apache.spark.SPARK_VERSION
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.connector.catalog.{Table, TableProvider}
 import org.apache.spark.sql.connector.expressions.Transform
@@ -68,6 +69,14 @@ class GraphArDataSource extends TableProvider with DataSourceRegister {
   ): Table = table(new CaseInsensitiveStringMap(properties))
 
   private def table(options: CaseInsensitiveStringMap): GraphArTable = {
+    // a jar built for another Spark line fails later with obscure linkage
+    // errors; checked here, not in the constructor, because Spark instantiates
+    // every registered data source when it looks up any format
+    require(
+      SparkShim.supports(SPARK_VERSION),
+      s"This GraphAr build is for Spark ${SparkShim.line}, but runs on Spark " +
+        s"$SPARK_VERSION. Use the GraphAr build for your Spark release line."
+    )
     val conf = SparkSession.active.sessionState.newHadoopConfWithOptions(
       GraphArOptions.formatOptions(options)
     )

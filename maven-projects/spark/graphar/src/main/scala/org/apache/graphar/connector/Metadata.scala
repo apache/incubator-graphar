@@ -123,7 +123,7 @@ private[connector] object TypeMapping {
         if (property.getCardinality == Cardinality.SINGLE) base
         else ArrayType(base)
       StructField(property.getName, dataType, nullable = true)
-    })
+    }.toSeq)
 }
 
 /** The name of a property group: its prefix without the trailing slash. */
@@ -234,7 +234,8 @@ private[connector] object GroupTarget {
             VertexTarget(
               root,
               info,
-              GroupNames.select(info.getPropertyGroups.asScala, groupsOption),
+              GroupNames
+                .select(info.getPropertyGroups.asScala.toSeq, groupsOption),
               Some(graph)
             )
           case None =>
@@ -253,7 +254,8 @@ private[connector] object GroupTarget {
               root,
               info,
               adjListType(info),
-              GroupNames.select(info.getPropertyGroups.asScala, groupsOption),
+              GroupNames
+                .select(info.getPropertyGroups.asScala.toSeq, groupsOption),
               Some(graph)
             )
         }
@@ -263,7 +265,7 @@ private[connector] object GroupTarget {
         VertexTarget(
           directoryUri(require(options, O.Root), conf),
           info,
-          GroupNames.select(info.getPropertyGroups.asScala, groupsOption),
+          GroupNames.select(info.getPropertyGroups.asScala.toSeq, groupsOption),
           None
         )
       case (None, None, Some(yaml)) =>
@@ -273,7 +275,7 @@ private[connector] object GroupTarget {
           directoryUri(require(options, O.Root), conf),
           info,
           adjListType(info),
-          GroupNames.select(info.getPropertyGroups.asScala, groupsOption),
+          GroupNames.select(info.getPropertyGroups.asScala.toSeq, groupsOption),
           None
         )
       case _ =>

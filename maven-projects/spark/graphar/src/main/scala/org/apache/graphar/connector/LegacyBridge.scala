@@ -29,9 +29,18 @@ import org.apache.graphar.{
   PropertyGroup => LegacyPropertyGroup,
   VertexInfo => LegacyVertexInfo
 }
-import org.apache.graphar.info.PropertyGroup
-import org.apache.spark.sql.{DataFrame, DataFrameReader, SparkSession}
-import org.apache.spark.sql.functions.{col, floor}
+import org.apache.graphar.info.{Property, PropertyGroup, VertexInfo}
+import org.apache.graphar.info.`type`.{DataType, FileType}
+import org.apache.spark.sql.{Column, DataFrame, DataFrameReader, SparkSession}
+import org.apache.spark.sql.functions.{
+  array,
+  array_contains,
+  col,
+  filter,
+  floor,
+  lit,
+  when
+}
 
 /**
  * Bridges the legacy Scala metadata classes to the `graphar` data source: the
@@ -72,6 +81,58 @@ object LegacyBridge {
         .mkString(",")
     )
   }
+
+  /** The name of the group that stores vertex labels. */
+  val LabelsGroup: String = "labels"
+
+  /**
+   * Options that address the labels of a vertex type as a property group.
+   *
+   * Labels are stored as one boolean column per label in parquet files under
+   * `<vertex prefix>/labels/chunk<k>`, chunked like the properties. The data
+   * source handles them through a derived vertex info whose only group is that
+   * one, so labels need no code of their own in the data source.
+   */
+  def labelOptions(
+      prefix: String,
+      info: LegacyVertexInfo
+  ): Map[String, String] = {
+    val sdk = new InlineGraphInfoLoader(info.dump())
+      .loadVertexInfo(URI.create("legacy.vertex.yml"))
+    if (sdk.getLabels.isEmpty) {
+      throw new IllegalArgumentException(
+        s"Vertex ${sdk.getType} does not have labels."
+      )
+    }
+    val group = new PropertyGroup(
+      sdk.getLabels.asScala
+        .map(label => new Property(label, DataType.BOOL, false, false))
+        .asJava,
+      FileType.PARQUET,
+      LabelsGroup + "/"
+    )
+    val labelsInfo = new VertexInfo(
+      sdk.getType,
+      sdk.getChunkSize,
+      java.util.Collections.singletonList(group),
+      sdk.getLabels,
+      sdk.getBaseUri,
+      sdk.getVersion
+    )
+    Map(
+      GraphArOptions.VertexInfo -> labelsInfo.dump(),
+      GraphArOptions.Root -> prefix,
+      GraphArOptions.PropertyGroups -> LabelsGroup
+    )
+  }
+
+  /** One boolean column per label, from an array column of label names. */
+  def labelsToColumns(labelsColumn: String, labels: Seq[String]): Seq[Column] =
+    labels.map(l => array_contains(col(labelsColumn), l).as(l))
+
+  /** An array column of label names, from one boolean column per label. */
+  def columnsToLabels(labels: Seq[String]): Column =
+    filter(array(labels.map(l => when(col(l), lit(l))): _*), _.isNotNull)
 
   def edgeOptions(
       prefix: String,
