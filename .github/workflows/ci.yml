@@ -67,12 +67,12 @@ jobs:
           - "24.0.0-1"
           - "latest"
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Cache ccache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.ccache
         key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -181,7 +181,7 @@ jobs:
 
     - name: Upload coverage reports to Codecov
       if: matrix.arrow-version == 'latest'
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         flags: cpp
         token: ${{ secrets.CODECOV_TOKEN }}
@@ -219,7 +219,7 @@ jobs:
 
     - name: Upload libgraphar.a artifact
       if: matrix.arrow-version == 'latest' && github.event_name == 'push'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ubuntu-libgraphar.a
         path: cpp/build-static/libgraphar.a
@@ -234,12 +234,12 @@ jobs:
       fail-fast: false
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Cache ccache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/Library/Caches/ccache
         key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -300,7 +300,7 @@ jobs:
 
     - name: Upload libgraphar.a artifact
       if: github.event_name == 'push'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: macos-${{ matrix.macos-version }}-libgraphar.a
         path: cpp/build-static/libgraphar.a

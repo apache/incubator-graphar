@@ -43,7 +43,7 @@ jobs:
     env:
       GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
           
@@ -76,7 +76,7 @@ jobs:
           mvn jacoco:report --no-transfer-progress
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v7
         with:
           flags: java-info
           files: "./maven-projects/info/target/site/jacoco/jacoco.xml"
