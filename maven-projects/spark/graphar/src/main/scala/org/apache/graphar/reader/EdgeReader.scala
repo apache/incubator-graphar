@@ -400,7 +400,7 @@ class EdgeReader(
    * @param addIndex
    *   flag that add edge index column or not in the final DataFrame.
    * @return
-   *   DataFrame tha contains all property groups chunks of edge.
+   *   DataFrame that contains all property groups chunks of edge.
    */
   def readMultipleEdgePropertyGroups(
       propertyGroups: java.util.ArrayList[PropertyGroup],
@@ -437,7 +437,7 @@ class EdgeReader(
    * @param addIndex
    *   flag that add edge index column or not in the final DataFrame.
    * @return
-   *   DataFrame tha contains all property groups chunks of edge.
+   *   DataFrame that contains all property groups chunks of edge.
    */
   def readAllEdgePropertyGroups(addIndex: Boolean = true): DataFrame = {
     val property_groups = edgeInfo.getProperty_groups()

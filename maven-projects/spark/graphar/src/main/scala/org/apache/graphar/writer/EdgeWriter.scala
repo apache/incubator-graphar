@@ -88,7 +88,7 @@ class EdgeWriter(
     LegacyBridge
       .withChunkColumn(edgeDf, alignedColumn, chunkSize)
       .write
-      .format("graphar")
+      .format(LegacyBridge.Format)
       .options(
         LegacyBridge.edgeOptions(prefix, edgeInfo, adjListType, groups)
       )

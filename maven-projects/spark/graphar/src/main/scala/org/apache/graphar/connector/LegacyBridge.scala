@@ -99,7 +99,13 @@ object LegacyBridge {
       spark: SparkSession,
       options: Map[String, String]
   ): DataFrameReader =
-    spark.read.format("graphar").options(options)
+    spark.read.format(Format).options(options)
+
+  /**
+   * The data source class name. Used instead of the short name so that the
+   * legacy API does not depend on the service registration surviving shading.
+   */
+  val Format: String = classOf[GraphArDataSource].getName
 
   /** Adds the vertex chunk column that a `graphar` write requires. */
   def withChunkColumn(

@@ -25,12 +25,18 @@ on:
       - main
     paths:
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - '.github/workflows/spark.yaml'
   pull_request:
     branches:
       - main
     paths:
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - '.github/workflows/spark.yaml'
 
 concurrency:
@@ -75,6 +81,14 @@ jobs:
     - name: Download test data
       run: |
         git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
+
+    - name: Install GraphAr Java SDK from this branch
+      # The Spark library depends on graphar-info/graphar-core of the same
+      # version; install them from the source tree instead of the snapshot repo.
+      working-directory: maven-projects
+      run: |
+        export JAVA_HOME=${JAVA_HOME_11_X64}
+        mvn --no-transfer-progress -pl info,core -am install -DskipTests -Dspotless.check.skip=true
 
     - name: Build GraphAr Spark
       working-directory: maven-projects/spark

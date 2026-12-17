@@ -123,7 +123,7 @@ class VertexWriter(
         vertexInfo.getChunk_size()
       )
       .write
-      .format("graphar")
+      .format(LegacyBridge.Format)
       .options(LegacyBridge.vertexOptions(prefix, vertexInfo, groups))
       .option(GraphArOptions.VertexCount, vertexNum)
       .mode("overwrite")
