@@ -71,8 +71,8 @@ jobs:
       with:
           submodules: true
 
-    - name: Cache ccache
-      uses: actions/cache@v4
+    - name: Restore ccache
+      uses: actions/cache/restore@v4
       with:
         path: ~/.ccache
         key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -224,6 +224,14 @@ jobs:
         name: ubuntu-libgraphar.a
         path: cpp/build-static/libgraphar.a
 
+    # Only pushes to main save the cache; PR runs would each write a new copy.
+    - name: Save ccache
+      if: github.event_name == 'push'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.ccache
+        key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+
   macos:
     name: macos latest C++
     runs-on: macos-latest
@@ -238,8 +246,8 @@ jobs:
       with:
           submodules: true
 
-    - name: Cache ccache
-      uses: actions/cache@v4
+    - name: Restore ccache
+      uses: actions/cache/restore@v4
       with:
         path: ~/Library/Caches/ccache
         key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -304,3 +312,10 @@ jobs:
       with:
         name: macos-${{ matrix.macos-version }}-libgraphar.a
         path: cpp/build-static/libgraphar.a
+
+    - name: Save ccache
+      if: github.event_name == 'push'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/Library/Caches/ccache
+        key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
