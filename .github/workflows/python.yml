@@ -111,12 +111,13 @@ jobs:
     - name: Run pytest
       working-directory: "python"
       run: |
-        poetry run pytest -vvv
-
+        poetry run pytest -vvv --cov --cov-report=xml
 
     - name: Upload coverage reports to Codecov
       uses: codecov/codecov-action@v7
       with:
+        flags: python
+        files: ./python/coverage.xml
         token: ${{ secrets.CODECOV_TOKEN }}
         fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
