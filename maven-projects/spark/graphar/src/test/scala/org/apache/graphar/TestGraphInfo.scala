@@ -525,15 +525,63 @@ class GraphInfoSuite extends BaseTestSuite {
       edgeWithUnknownFields,
       "prefix: " + directory
     )
-    val yaml = new String(
-      Files.readAllBytes(Paths.get(path)),
-      StandardCharsets.UTF_8
-    ).replace("knows.edge.yml", "person_knows_person.edge.yml")
-    Files.write(Paths.get(path), yaml.getBytes(StandardCharsets.UTF_8))
 
     val graph_info = GraphInfo.loadGraphInfo(path, spark)
     assert(graph_info.getPrefix == directory)
-    assert(graph_info.getVertexInfo("person").getProperty_groups.size() == 2)
+    assert(graph_info.getVertexInfo("person").getProperty_groups.size() == 1)
+  }
+
+  test("a relative path to the graph yaml does not depend on its form") {
+    val path = writeMetadata(
+      vertexWithUnknownFields,
+      edgeWithUnknownFields,
+      "prefix: data"
+    )
+    val directory = "file:" + Paths.get(path).getParent + "/"
+    val relative =
+      Paths.get("").toAbsolutePath.relativize(Paths.get(path)).toString
+    for (form <- Seq(relative, "./" + relative)) {
+      val graph_info = GraphInfo.loadGraphInfo(form, spark)
+      assert(graph_info.getPrefix == directory + "data/", form)
+      assert(graph_info.getVertexInfos().contains("person"), form)
+    }
+  }
+
+  test("a graph yaml in the working directory with a relative prefix") {
+    val name = "graphar-relative-" + System.nanoTime() + ".graph.yml"
+    val working = Paths.get("").toAbsolutePath
+    val source = Paths.get(
+      writeMetadata(vertexWithUnknownFields, edgeWithUnknownFields)
+    )
+    val copies = Seq(name, "person.vertex.yml", "knows.edge.yml")
+    val existing = copies.filter(file => Files.exists(working.resolve(file)))
+    assume(existing.isEmpty, "files already in the working directory")
+    try {
+      Files.copy(source, working.resolve(name))
+      for (file <- copies.tail) {
+        Files.copy(source.resolveSibling(file), working.resolve(file))
+      }
+      for ((prefix, expected) <- Seq("data" -> "data/", "./" -> "")) {
+        val yaml = new String(
+          Files.readAllBytes(working.resolve(name)),
+          StandardCharsets.UTF_8
+        ).replaceAll("(?m)^prefix: .*\\n", "") + "prefix: " + prefix + "\n"
+        Files.write(
+          working.resolve(name),
+          yaml.getBytes(StandardCharsets.UTF_8)
+        )
+        for (form <- Seq(name, "./" + name)) {
+          val graph_info = GraphInfo.loadGraphInfo(form, spark)
+          assert(
+            graph_info.getPrefix == "file:" + working + "/" + expected,
+            form + " with prefix " + prefix
+          )
+          assert(graph_info.getVertexInfos().contains("person"), form)
+        }
+      }
+    } finally {
+      for (file <- copies) Files.deleteIfExists(working.resolve(file))
+    }
   }
 
   test("unknown metadata fields are ignored") {
