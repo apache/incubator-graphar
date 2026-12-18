@@ -49,6 +49,8 @@ jobs:
       # any other value is an exact Debian package version (the "-1" suffix
       # is the package revision apt requires for exact version matching).
       ARROW_VERSION: ${{ matrix.arrow-version }}
+      # ccache 4 defaults to ~/.cache/ccache, so pin the directory the cache steps use.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     strategy:
       fail-fast: false
       matrix:
@@ -72,9 +74,10 @@ jobs:
           submodules: true
 
     - name: Restore ccache
+      id: restore-ccache
       uses: actions/cache/restore@v4
       with:
-        path: ~/.ccache
+        path: ${{ env.CCACHE_DIR }}
         key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
         restore-keys: |
           ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-
@@ -156,6 +159,9 @@ jobs:
       working-directory: "cpp/build"
       run: ninja
 
+    - name: Show ccache stats
+      run: ccache --show-stats
+
     - name: Test
       working-directory: "cpp/build"
       run: |
@@ -229,8 +235,8 @@ jobs:
       if: github.event_name == 'push'
       uses: actions/cache/save@v4
       with:
-        path: ~/.ccache
-        key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+        path: ${{ env.CCACHE_DIR }}
+        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
 
   macos:
     name: macos latest C++
@@ -247,6 +253,7 @@ jobs:
           submodules: true
 
     - name: Restore ccache
+      id: restore-ccache
       uses: actions/cache/restore@v4
       with:
         path: ~/Library/Caches/ccache
@@ -318,4 +325,4 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: ~/Library/Caches/ccache
-        key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
