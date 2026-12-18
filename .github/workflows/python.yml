@@ -24,6 +24,7 @@ on:
     branches:
       - "main"
     paths:
+      - 'testing'
       - 'cpp/**'
       - 'python/**'
       - '.github/workflows/ci.yml'
@@ -32,6 +33,7 @@ on:
     branches:
       - "main"
     paths:
+      - 'testing'
       - 'cpp/**'
       - 'python/**'
       - '.github/workflows/ci.yml'
@@ -48,7 +50,7 @@ jobs:
     # break the pinned apt install when GitHub rolls the label forward.
     runs-on: ubuntu-24.04
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
       # Single source of version for Arrow. Must match the pyarrow pinned in
       # python/pyproject.toml (pyarrow == 24.0.0). The "-1" suffix is the
       # Debian package revision that apt requires for exact version matching.
@@ -88,7 +90,6 @@ jobs:
                             libarrow-compute-dev=$ARROW_VERSION \
                             libparquet-dev=$ARROW_VERSION
         sudo apt-get install -y ccache libcurl4-openssl-dev
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: Install GraphAr Python SDK
       working-directory: "python"
@@ -131,7 +132,7 @@ jobs:
     # the produced wheel/extension compatibility without any code change.
     runs-on: macos-15
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
       # Must match the pyarrow pinned in python/pyproject.toml (pyarrow == 24.0.0).
       ARROW_VERSION: "24.0.0"
       # Where the Arrow built from source below is installed. CMAKE_PREFIX_PATH
@@ -175,7 +176,6 @@ jobs:
         # in PATH, and is also used by the GraphAr build below.
         pip install "cmake==4.4.5"
         cmake --version | grep -q "cmake version 4.4.5"
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: Build Arrow from source (with ORC)
       if: steps.arrow-cache.outputs.cache-hit != 'true'
