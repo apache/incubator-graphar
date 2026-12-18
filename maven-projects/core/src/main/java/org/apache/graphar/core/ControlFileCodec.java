@@ -66,6 +66,9 @@ public final class ControlFileCodec {
      * Checks the size of a control file before its content is read, so a reader never loads a file
      * of unexpected size.
      *
+     * <p>{@link #decode(byte[])} checks the length itself; call this method first only to avoid
+     * loading a large file into memory.
+     *
      * @param size the size of the file in bytes
      * @throws IllegalArgumentException if the size is not {@link #SIZE}
      */
