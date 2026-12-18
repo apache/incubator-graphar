@@ -21,13 +21,12 @@ package org.apache.graphar.writer;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import org.apache.graphar.core.ControlFileCodec;
 import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.storage.PositionOutput;
 import org.apache.graphar.storage.Storage;
 
-/** Writes the fixed-width little-endian INT64 control files prescribed by GraphAr. */
+/** Writes GraphAr control files encoded by {@link ControlFileCodec}. */
 final class ControlFiles {
     private final Storage storage;
     private final URI datasetRoot;
@@ -48,11 +47,7 @@ final class ControlFiles {
     }
 
     void writeLong(URI uri, long value) throws IOException {
-        byte[] bytes =
-                ByteBuffer.allocate(Long.BYTES)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .putLong(value)
-                        .array();
+        byte[] bytes = ControlFileCodec.encode(value);
         try (PositionOutput output = open(resolve(uri))) {
             output.write(bytes);
         }
