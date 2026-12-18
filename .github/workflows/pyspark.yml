@@ -92,3 +92,4 @@ jobs:
         flags: pyspark
         files: ./coverage.xml
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}

@@ -106,7 +106,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: go/graphar/coverage.out
           flags: go
-          fail_ci_if_error: false
+          fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
   lint:
     name: golangci-lint

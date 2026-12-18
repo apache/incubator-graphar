@@ -161,4 +161,4 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }} # required for private repos or protected branches
           files: lcov.info
-          fail_ci_if_error: true
+          fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
