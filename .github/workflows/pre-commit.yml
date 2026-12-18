@@ -21,12 +21,6 @@ on:
   pull_request:
     branches:
       - main
-    types:
-      - opened
-      - edited
-      - reopened
-      - synchronize
-      - ready_for_review
 
 concurrency:
   group: ${{ github.repository }}-${{ github.event.number }}-${{ github.workflow }}-${{ github.event_name }}
