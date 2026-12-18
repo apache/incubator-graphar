@@ -71,6 +71,25 @@ public class TestDataRepositoryMetadataTest {
                 "java/ldbc_sample/parquet/ldbc_sample.graph.yml", LEGACY_VERTEX_LABEL_KEY);
     }
 
+    /**
+     * Edge properties that each file declares, as {@code src_edge_dst} and property name. They
+     * guard against metadata whose properties a loader silently drops.
+     */
+    private static final Map<String, List<String[]>> EXPECTED_EDGE_PROPERTIES = new HashMap<>();
+
+    static {
+        EXPECTED_EDGE_PROPERTIES.put(
+                "ldbc/ldbc.graph.yml",
+                List.of(
+                        new String[] {"person", "studyAt", "organisation", "classYear"},
+                        new String[] {"person", "workAt", "organisation", "workFrom"}));
+        EXPECTED_EDGE_PROPERTIES.put(
+                "nebula/basketballplayergraph.graph.yml",
+                List.of(
+                        new String[] {"player", "serve", "team", "start_year"},
+                        new String[] {"player", "follow", "player", "degree"}));
+    }
+
     private final String relativePath;
 
     @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -121,6 +140,20 @@ public class TestDataRepositoryMetadataTest {
         Assert.assertTrue(
                 relativePath + ": no vertex or edge info loaded",
                 graphInfo.getVertexInfoNum() + graphInfo.getEdgeInfoNum() > 0);
+    }
+
+    @Test
+    public void testDeclaredEdgePropertiesAreLoaded() throws IOException {
+        List<String[]> expected = EXPECTED_EDGE_PROPERTIES.get(relativePath);
+        Assume.assumeNotNull(expected);
+        GraphInfo graphInfo = load(sourceUri());
+        for (String[] property : expected) {
+            EdgeInfo edge = graphInfo.getEdgeInfo(property[0], property[1], property[2]);
+            Assert.assertNotNull(relativePath + ": edge " + property[1], edge);
+            Assert.assertTrue(
+                    relativePath + ": " + property[1] + " lost " + property[3],
+                    edge.hasProperty(property[3]));
+        }
     }
 
     @Test
