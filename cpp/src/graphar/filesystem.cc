@@ -96,10 +96,24 @@ namespace graphar {
 namespace ds = arrow::dataset;
 
 std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
-    const FileType type) const {
+    const FileType type, const std::shared_ptr<arrow::Schema>& schema) const {
   switch (type) {
-  case FileType::CSV:
-    return std::make_shared<ds::CsvFileFormat>();
+  case FileType::CSV: {
+    auto format = std::make_shared<ds::CsvFileFormat>();
+    if (schema != nullptr) {
+      // read the known columns with their types instead of inferring the types
+      // from the first block of the file
+      auto scan_options = std::make_shared<ds::CsvFragmentScanOptions>();
+      for (const auto& field : schema->fields()) {
+        if (!arrow::is_nested(field->type()->id())) {
+          scan_options->convert_options.column_types[field->name()] =
+              field->type();
+        }
+      }
+      format->default_fragment_scan_options = scan_options;
+    }
+    return format;
+  }
   case FileType::PARQUET:
     return std::make_shared<ds::ParquetFileFormat>();
   case FileType::JSON:
@@ -161,9 +175,10 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
 
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
-    const util::FilterOptions& options) const noexcept {
+    const util::FilterOptions& options,
+    const std::shared_ptr<arrow::Schema>& schema) const noexcept {
   GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
-  std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
+  std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type, schema);
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
       auto factory, arrow::dataset::FileSystemDatasetFactory::Make(
                         arrow_fs_, {path}, format,
