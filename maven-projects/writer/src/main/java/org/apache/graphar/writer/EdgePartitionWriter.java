@@ -90,6 +90,7 @@ final class EdgePartitionWriter implements Closeable {
         edgeCount = Math.addExact(edgeCount, 1);
         if (placement.placeRow()) {
             flushChunk();
+            placement.nextChunk();
         }
     }
 
@@ -130,6 +131,5 @@ final class EdgePartitionWriter implements Closeable {
             chunkPath = null;
             chunkOutput = null;
         }
-        placement.nextChunk();
     }
 }

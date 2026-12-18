@@ -25,7 +25,9 @@ package org.apache.graphar.core;
  *
  * <p>Every chunk but the last holds exactly {@code chunkSize} rows, so a chunk boundary depends
  * only on the number of rows placed so far. The class does no I/O: a writer asks it where the next
- * row goes and closes the current chunk when {@link #placeRow()} returns {@code true}.
+ * row goes and closes the current chunk when {@link #placeRow()} returns {@code true}. Only a full
+ * chunk can be followed by another one, so a short chunk is always the last of its part and the
+ * writer closes it without calling {@link #nextChunk()}.
  *
  * <p>Instances are not thread-safe.
  */
@@ -81,8 +83,22 @@ public final class EdgeChunkPlacement {
         return rowsInChunk == chunkSize;
     }
 
-    /** Moves to the next chunk. */
+    /**
+     * Moves to the next chunk.
+     *
+     * @throws IllegalStateException if the current chunk is not full
+     */
     public void nextChunk() {
+        if (rowsInChunk != chunkSize) {
+            throw new IllegalStateException(
+                    "Edge chunk "
+                            + chunkIndex
+                            + " holds "
+                            + rowsInChunk
+                            + " of "
+                            + chunkSize
+                            + " rows; only a full chunk can be followed by another one.");
+        }
         chunkIndex++;
         rowsInChunk = 0;
     }

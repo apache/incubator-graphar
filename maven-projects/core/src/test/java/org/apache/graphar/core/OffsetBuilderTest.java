@@ -91,4 +91,42 @@ public class OffsetBuilderTest {
                 IllegalArgumentException.class,
                 () -> OffsetBuilder.forVertexChunk(2, 4, 6, offsets::add));
     }
+
+    @Test
+    public void rejectsAnEdgeCountThatGoesBack() throws Exception {
+        OffsetBuilder builder = new OffsetBuilder(0, 4, offsets::add);
+        assertThrows(IllegalStateException.class, () -> builder.place(0, -1));
+
+        builder.place(0, 0);
+        builder.place(1, 1);
+        builder.place(1, 2);
+
+        assertThrows(IllegalStateException.class, () -> builder.place(2, 2));
+        assertThrows(IllegalStateException.class, () -> builder.place(3, 1));
+        assertThrows(IllegalStateException.class, () -> builder.finish(2));
+        // Nothing past the offsets of the accepted edges was emitted by the rejected calls.
+        assertEquals(List.of(0L, 1L), offsets);
+
+        builder.finish(3);
+        assertEquals(List.of(0L, 1L, 3L, 3L, 3L), offsets);
+    }
+
+    @Test
+    public void acceptsGapsBetweenEdgeCounts() throws Exception {
+        // A caller may report only the first edge of each vertex.
+        OffsetBuilder builder = new OffsetBuilder(0, 3, offsets::add);
+        builder.place(0, 0);
+        builder.place(2, 5);
+        builder.finish(7);
+
+        assertEquals(List.of(0L, 5L, 5L, 7L), offsets);
+    }
+
+    @Test
+    public void rejectsAVertexChunkOfAnEmptyVertexType() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> OffsetBuilder.forVertexChunk(0, 4, 0, offsets::add));
+        assertEquals(List.of(), offsets);
+    }
 }

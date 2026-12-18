@@ -32,6 +32,11 @@ import java.util.Objects;
  * are streamed to a {@link Sink} as soon as they are known, so memory does not depend on the
  * partition size.
  *
+ * <p>Edge counts passed to {@link #place(long, long)} must strictly increase, since every call
+ * records one more edge, and the count passed to {@link #finish(long)} must exceed the last of
+ * them. A count that goes back would make the offsets decrease, so it is rejected before anything
+ * is emitted.
+ *
  * <p>Instances are not thread-safe.
  */
 public final class OffsetBuilder {
@@ -50,6 +55,7 @@ public final class OffsetBuilder {
     private final long endVertex;
     private final Sink sink;
     private long nextVertex;
+    private long minEdgeCount;
     private long offsetCount;
     private boolean finished;
 
@@ -87,6 +93,8 @@ public final class OffsetBuilder {
      * @param sink the receiver of the offsets
      * @return a builder that emits {@code width + 1} offsets
      * @throws IOException if the sink fails
+     * @throws IllegalArgumentException if {@code vertexChunkIndex} is not a chunk of {@code
+     *     vertexCount} vertices; a vertex type without vertices has no chunks
      */
     public static OffsetBuilder forVertexChunk(
             long vertexChunkIndex, long vertexChunkSize, long vertexCount, Sink sink)
@@ -107,7 +115,8 @@ public final class OffsetBuilder {
      * @param vertex the aligned vertex of the edge
      * @param edgesBefore the number of edges of this partition placed before this edge
      * @throws IOException if the sink fails
-     * @throws IllegalStateException if the vertex is out of order or outside the partition
+     * @throws IllegalStateException if the vertex is out of order or outside the partition, or if
+     *     {@code edgesBefore} does not exceed the count of the previous edge
      */
     public void place(long vertex, long edgesBefore) throws IOException {
         if (finished) {
@@ -123,7 +132,9 @@ public final class OffsetBuilder {
                             + endVertex
                             + ").");
         }
+        requireEdgeCount(edgesBefore);
         advanceTo(vertex, edgesBefore);
+        minEdgeCount = Math.addExact(edgesBefore, 1);
     }
 
     /**
@@ -131,13 +142,26 @@ public final class OffsetBuilder {
      *
      * @param edgeCount the total number of edges in the partition
      * @throws IOException if the sink fails
+     * @throws IllegalStateException if {@code edgeCount} is less than the number of edges placed
      */
     public void finish(long edgeCount) throws IOException {
         if (finished) {
             throw new IllegalStateException("The offsets of this partition are already finished.");
         }
+        requireEdgeCount(edgeCount);
         advanceTo(endVertex, edgeCount);
         finished = true;
+    }
+
+    private void requireEdgeCount(long edgeCount) {
+        if (edgeCount < minEdgeCount) {
+            throw new IllegalStateException(
+                    "Edge count "
+                            + edgeCount
+                            + " goes back; it must be at least "
+                            + minEdgeCount
+                            + ".");
+        }
     }
 
     private void advanceTo(long vertex, long edgeCount) throws IOException {
