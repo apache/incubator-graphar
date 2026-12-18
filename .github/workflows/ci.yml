@@ -24,12 +24,14 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'cpp/**'
       - '.github/workflows/ci.yml'
   pull_request:
     branches:
       - main
     paths:
+      - 'testing'
       - 'cpp/**'
       - '.github/workflows/ci.yml'
 
@@ -44,7 +46,7 @@ jobs:
     runs-on: ubuntu-22.04
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
       # "latest" installs the newest Arrow from the Apache apt repository;
       # any other value is an exact Debian package version (the "-1" suffix
       # is the package revision apt requires for exact version matching).
@@ -123,8 +125,6 @@ jobs:
         cmake -Bbuild -H. -DBUILD_TESTING=OFF
         sudo cmake --build build/ --target install
         popd
-
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: CMake
       working-directory: "cpp"
@@ -243,7 +243,7 @@ jobs:
     runs-on: macos-latest
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
     strategy:
       fail-fast: false
 
@@ -265,7 +265,6 @@ jobs:
     - name: Install dependencies
       run: |
         brew bundle --file=cpp/Brewfile
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
         brew list --versions
 
     - name: Build GraphAr

@@ -24,6 +24,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'pyspark/**'
       - '.github/workflows/pyspark.yml'
@@ -31,6 +32,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'pyspark/**'
       - '.github/workflows/pyspark.yml'

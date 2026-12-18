@@ -24,12 +24,14 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - '.github/workflows/spark.yaml'
   pull_request:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - '.github/workflows/spark.yaml'
 
@@ -42,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +73,6 @@ jobs:
       run: |
         export JAVA_HOME=${JAVA_HOME_11_X64}
         mvn --no-transfer-progress spotless:check
-
-    - name: Download test data
-      run: |
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: Build GraphAr Spark
       working-directory: maven-projects/spark
