@@ -371,22 +371,39 @@ class GraphInfo() {
 /** Helper object to load graph info files */
 object GraphInfo {
 
-  /** Load a yaml file from path and construct a GraphInfo from it. */
+  private def isRelative(prefix: String): Boolean =
+    prefix.isEmpty || !new Path(prefix).isAbsolute && !prefix.contains("://")
+
+  /**
+   * Load a yaml file from path and construct a GraphInfo from it.
+   *
+   * The vertex and edge info files are read relative to the directory of the
+   * graph yaml file. A missing or relative prefix is resolved against that
+   * directory, so it does not depend on the working directory. An absolute
+   * prefix or a URI is kept as it is.
+   */
   def loadGraphInfo(graphInfoPath: String, spark: SparkSession): GraphInfo = {
     val path = new Path(graphInfoPath)
     val fs = path.getFileSystem(spark.sparkContext.hadoopConfiguration)
     val input = fs.open(path)
     val yaml = MetadataYaml.loader(classOf[GraphInfo])
     val graph_info = yaml.load(input).asInstanceOf[GraphInfo]
-    if (graph_info.getPrefix == "") {
-      val pos = graphInfoPath.lastIndexOf('/')
-      if (pos != -1) {
-        val prefix =
-          graphInfoPath.substring(0, pos + 1) // +1 to include the slash
-        graph_info.setPrefix(prefix)
+    val directory =
+      if (isRelative(graphInfoPath)) {
+        fs.makeQualified(path).getParent.toString.stripSuffix("/") + "/"
+      } else {
+        graphInfoPath.substring(0, graphInfoPath.lastIndexOf('/') + 1)
       }
+    if (isRelative(graph_info.getPrefix)) {
+      graph_info.setPrefix(
+        if (graph_info.getPrefix.isEmpty) directory
+        else {
+          new Path(new Path(directory), graph_info.getPrefix).toString
+            .stripSuffix("/") + "/"
+        }
+      )
     }
-    val prefix = graph_info.getPrefix
+    val prefix = directory
     val vertices_yaml = graph_info.getVertices
     val vertices_it = vertices_yaml.iterator
     while (vertices_it.hasNext()) {
