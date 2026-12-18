@@ -24,6 +24,7 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
       - 'maven-projects/storage-api/**'
       - 'maven-projects/storage-local/**'
       - 'maven-projects/storage-s3/**'
@@ -40,6 +41,7 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
       - 'maven-projects/storage-api/**'
       - 'maven-projects/storage-local/**'
       - 'maven-projects/storage-s3/**'
