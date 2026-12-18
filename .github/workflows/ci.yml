@@ -49,6 +49,8 @@ jobs:
       # any other value is an exact Debian package version (the "-1" suffix
       # is the package revision apt requires for exact version matching).
       ARROW_VERSION: ${{ matrix.arrow-version }}
+      # ccache 4 defaults to ~/.cache/ccache, so pin the directory the cache steps use.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +73,11 @@ jobs:
       with:
           submodules: true
 
-    - name: Cache ccache
-      uses: actions/cache@v4
+    - name: Restore ccache
+      id: restore-ccache
+      uses: actions/cache/restore@v4
       with:
-        path: ~/.ccache
+        path: ${{ env.CCACHE_DIR }}
         key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
         restore-keys: |
           ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-
@@ -156,6 +159,9 @@ jobs:
       working-directory: "cpp/build"
       run: ninja
 
+    - name: Show ccache stats
+      run: ccache --show-stats
+
     - name: Test
       working-directory: "cpp/build"
       run: |
@@ -224,6 +230,14 @@ jobs:
         name: ubuntu-libgraphar.a
         path: cpp/build-static/libgraphar.a
 
+    # Only pushes to main save the cache; PR runs would each write a new copy.
+    - name: Save ccache
+      if: github.event_name == 'push'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
+
   macos:
     name: macos latest C++
     runs-on: macos-latest
@@ -238,8 +252,9 @@ jobs:
       with:
           submodules: true
 
-    - name: Cache ccache
-      uses: actions/cache@v4
+    - name: Restore ccache
+      id: restore-ccache
+      uses: actions/cache/restore@v4
       with:
         path: ~/Library/Caches/ccache
         key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -304,3 +319,10 @@ jobs:
       with:
         name: macos-${{ matrix.macos-version }}-libgraphar.a
         path: cpp/build-static/libgraphar.a
+
+    - name: Save ccache
+      if: github.event_name == 'push'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/Library/Caches/ccache
+        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
