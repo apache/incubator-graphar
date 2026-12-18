@@ -28,13 +28,12 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>graphar-root</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>graphar-storage-local</artifactId>
     <packaging>jar</packaging>
-    <version>${graphar.version}</version>
 
     <name>graphar-storage-local</name>
 

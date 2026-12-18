@@ -29,7 +29,7 @@
     </parent>
     <groupId>org.apache.graphar</groupId>
     <artifactId>graphar-root</artifactId>
-    <version>${graphar.version}</version>
+    <version>${revision}</version>
     <packaging>pom</packaging>
 
     <name>Apache GraphAr Root POM</name>
@@ -81,7 +81,7 @@
         <url>https://github.com/apache/incubator-graphar</url>
     </scm>
     <properties>
-        <graphar.version>0.13.0-SNAPSHOT</graphar.version>
+        <revision>0.13.0-SNAPSHOT</revision>
         <spotless-maven-plugin.version>2.20.0</spotless-maven-plugin.version>
         <flatten-maven-plugin.version>1.6.0</flatten-maven-plugin.version>
         <apache-incubator-disclaimer-resource-bundle.version>1.7</apache-incubator-disclaimer-resource-bundle.version>
