@@ -515,4 +515,46 @@ TEST_CASE("EdgeIteratorFullLastChunk") {
   }
   REQUIRE(actual == expected);
 }
+
+TEST_CASE_METHOD(GlobalFixture, "EdgesCollectionWithInt32Offsets") {
+  // the offset files of the neo4j sample graph store the offsets as int32
+  std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
+  auto maybe_graph_info = GraphInfo::Load(path);
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+
+  SECTION("ordered_by_source") {
+    auto edges = EdgesCollection::Make(graph_info, "Person", "DIRECTED",
+                                       "Movie", AdjListType::ordered_by_source)
+                     .value();
+    for (IdType id : {4, 5}) {
+      auto it = edges->begin();
+      REQUIRE(it.first_src(edges->begin(), id));
+      REQUIRE(it.source() == id);
+      REQUIRE(it.destination() == 24);
+
+      auto found = edges->find_src(id, edges->begin());
+      REQUIRE(found != edges->end());
+      REQUIRE(found.source() == id);
+      REQUIRE(found.destination() == 24);
+    }
+  }
+
+  SECTION("ordered_by_dest") {
+    auto edges = EdgesCollection::Make(graph_info, "Person", "DIRECTED",
+                                       "Movie", AdjListType::ordered_by_dest)
+                     .value();
+    for (IdType id : {0, 1}) {
+      auto it = edges->begin();
+      REQUIRE(it.first_dst(edges->begin(), id));
+      REQUIRE(it.destination() == id);
+      REQUIRE(it.source() == 5);
+
+      auto found = edges->find_dst(id, edges->begin());
+      REQUIRE(found != edges->end());
+      REQUIRE(found.destination() == id);
+      REQUIRE(found.source() == 5);
+    }
+  }
+}
 }  // namespace graphar

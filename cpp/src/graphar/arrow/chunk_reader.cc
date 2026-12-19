@@ -822,6 +822,13 @@ AdjListOffsetArrowChunkReader::GetChunk() {
     // several row groups), combine them once to return a contiguous array.
     GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(chunk_table_,
                                          chunk_table_->CombineChunks());
+    // Older files (e.g., the ones written by Spark) store the offsets as
+    // int32, cast them so that the returned offsets are always int64.
+    if (chunk_table_->column(0)->type()->id() == arrow::Type::INT32) {
+      auto field = chunk_table_->field(0)->WithType(arrow::int64());
+      GAR_RETURN_NOT_OK(CastTableWithSchema(
+          chunk_table_, arrow::schema({field}), &chunk_table_));
+    }
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
   return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));

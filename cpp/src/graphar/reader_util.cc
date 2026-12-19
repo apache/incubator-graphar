@@ -24,6 +24,7 @@
 #include "arrow/util/config.h"
 #endif
 #include "arrow/api.h"
+#include "arrow/compute/api.h"
 #include "arrow/csv/api.h"
 #include "arrow/filesystem/api.h"
 #include "arrow/io/api.h"
@@ -48,9 +49,11 @@ Result<std::shared_ptr<arrow::Int64Array>> ReadOffsetArray(
     return Status::Invalid("The offset file ", path, " has no columns.");
   }
   auto offset_column = table->column(0);
-  if (offset_column->type()->id() != arrow::Type::INT64) {
+  auto offset_type = offset_column->type()->id();
+  // Older files (e.g., the ones written by Spark) store the offsets as int32.
+  if (offset_type != arrow::Type::INT64 && offset_type != arrow::Type::INT32) {
     return Status::TypeError("The offset column of ", path,
-                             " must be int64, but got ",
+                             " must be int64 or int32, but got ",
                              offset_column->type()->ToString());
   }
   if (offset_in_file < 0 || num_offsets < 0 ||
@@ -66,6 +69,11 @@ Result<std::shared_ptr<arrow::Int64Array>> ReadOffsetArray(
   GAR_ASSIGN_OR_RAISE(auto combined,
                       util::CombineChunkedArray(
                           offset_column->Slice(offset_in_file, num_offsets)));
+  if (offset_type == arrow::Type::INT32) {
+    GAR_RETURN_NOT_OK(EnsureComputeInitialized());
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+        combined, arrow::compute::Cast(*combined, arrow::int64()));
+  }
   return std::static_pointer_cast<arrow::Int64Array>(combined);
 }
 

@@ -1226,6 +1226,91 @@ TEST_CASE_METHOD(GlobalFixture, "MultiRowGroupOffsetTest") {
   fs::remove_all(dst_dir);
 }
 
+TEST_CASE_METHOD(GlobalFixture, "Int32OffsetTest") {
+  // the offset files of the neo4j sample graph are written by Spark, which
+  // stores the offsets as int32
+  std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
+  auto maybe_graph_info = GraphInfo::Load(path);
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+  const std::string& prefix = graph_info->GetPrefix();
+  std::string src_type = "Person", edge_type = "DIRECTED", dst_type = "Movie";
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+
+  auto first_value = [](const std::shared_ptr<arrow::Table>& table,
+                        const std::string& column) {
+    return std::static_pointer_cast<arrow::Int64Array>(
+               table->GetColumnByName(column)->chunk(0))
+        ->Value(0);
+  };
+
+  SECTION("GetAdjListOffsetOfVertex") {
+    auto by_src = util::GetAdjListOffsetOfVertex(
+        edge_info, prefix, AdjListType::ordered_by_source, 4);
+    REQUIRE(by_src.status().ok());
+    REQUIRE(by_src.value() == std::make_pair(IdType{0}, IdType{5}));
+    auto by_dst = util::GetAdjListOffsetOfVertex(
+        edge_info, prefix, AdjListType::ordered_by_dest, 0);
+    REQUIRE(by_dst.status().ok());
+    REQUIRE(by_dst.value() == std::make_pair(IdType{0}, IdType{2}));
+  }
+
+  SECTION("GetVertexDegrees") {
+    auto degrees = util::GetVertexDegrees(edge_info, prefix,
+                                          AdjListType::ordered_by_source, 0, 6);
+    REQUIRE(degrees.status().ok());
+    REQUIRE(degrees.value() == std::vector<IdType>{0, 0, 0, 0, 5, 5});
+  }
+
+  SECTION("AdjListOffsetArrowChunkReader") {
+    auto reader = AdjListOffsetArrowChunkReader::Make(
+                      graph_info, src_type, edge_type, dst_type,
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->seek(5).ok());
+    auto result = reader->GetChunk();
+    REQUIRE(result.status().ok());
+    auto array = result.value();
+    REQUIRE(array->type()->Equals(arrow::int64()));
+    REQUIRE(array->length() == 96);
+    auto offsets = std::static_pointer_cast<arrow::Int64Array>(array);
+    REQUIRE(offsets->Value(0) == 5);
+    REQUIRE(offsets->Value(1) == 10);
+  }
+
+  SECTION("AdjListArrowChunkReader") {
+    auto by_src =
+        AdjListArrowChunkReader::Make(graph_info, src_type, edge_type, dst_type,
+                                      AdjListType::ordered_by_source)
+            .value();
+    REQUIRE(by_src->seek_src(5).ok());
+    auto table = by_src->GetChunk().value();
+    REQUIRE(table->num_rows() == 30);
+    REQUIRE(first_value(table, GeneralParams::kSrcIndexCol) == 5);
+
+    auto by_dst =
+        AdjListArrowChunkReader::Make(graph_info, src_type, edge_type, dst_type,
+                                      AdjListType::ordered_by_dest)
+            .value();
+    REQUIRE(by_dst->seek_dst(1).ok());
+    table = by_dst->GetChunk().value();
+    REQUIRE(table->num_rows() == 42);
+    REQUIRE(first_value(table, GeneralParams::kDstIndexCol) == 1);
+  }
+
+  SECTION("AdjListPropertyArrowChunkReader") {
+    auto reader = AdjListPropertyArrowChunkReader::Make(
+                      graph_info, src_type, "REVIEWED", dst_type, "rating",
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->seek_src(131).ok());
+    auto table = reader->GetChunk().value();
+    REQUIRE(table->num_rows() == 8);
+    REQUIRE(first_value(table, "rating") == 45);
+  }
+}
+
 TEST_CASE_METHOD(GlobalFixture, "EmptyChunkTest") {
   // read file and construct graph info
   std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
