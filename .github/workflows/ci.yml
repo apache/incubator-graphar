@@ -191,6 +191,7 @@ jobs:
       with:
         flags: cpp
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     - name: test release build type
       working-directory: "cpp"
