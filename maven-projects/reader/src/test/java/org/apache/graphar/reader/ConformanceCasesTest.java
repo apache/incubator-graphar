@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,7 +130,9 @@ public class ConformanceCasesTest {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", graphInfo.getName());
         List<Object> vertices = new ArrayList<>();
-        for (VertexInfo vertex : graphInfo.getVertexInfos()) {
+        List<VertexInfo> sortedVertices = new ArrayList<>(graphInfo.getVertexInfos());
+        sortedVertices.sort(Comparator.comparing(VertexInfo::getType));
+        for (VertexInfo vertex : sortedVertices) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("type", vertex.getType());
             entry.put("chunk_size", int64(vertex.getChunkSize()));
@@ -138,7 +141,12 @@ public class ConformanceCasesTest {
         }
         result.put("vertices", vertices);
         List<Object> edges = new ArrayList<>();
-        for (EdgeInfo edge : graphInfo.getEdgeInfos()) {
+        List<EdgeInfo> sortedEdges = new ArrayList<>(graphInfo.getEdgeInfos());
+        sortedEdges.sort(
+                Comparator.comparing(EdgeInfo::getSrcType)
+                        .thenComparing(EdgeInfo::getEdgeType)
+                        .thenComparing(EdgeInfo::getDstType));
+        for (EdgeInfo edge : sortedEdges) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("src_type", edge.getSrcType());
             entry.put("edge_type", edge.getEdgeType());
