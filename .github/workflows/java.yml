@@ -43,7 +43,7 @@ jobs:
     env:
       GAR_TEST_DATA: ${{ github.workspace }}/testing/
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
