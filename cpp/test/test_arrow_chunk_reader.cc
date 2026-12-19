@@ -19,6 +19,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 #include "arrow/api.h"
 
@@ -1072,6 +1073,113 @@ TEST_CASE_METHOD(GlobalFixture, "DefaultChunkReadOfCsvVertexProperties") {
     REQUIRE(result.status().ok());
     REQUIRE(result.value()->num_rows() == 100);
     REQUIRE(result.value()->GetColumnByName("firstName") != nullptr);
+  }
+}
+
+TEST_CASE("CsvChunkReadWithPropertyTypes") {
+  namespace fs = std::filesystem;
+  const std::string prefix =
+      (fs::temp_directory_path() / "gar_csv_property_types").string() + "/";
+  fs::remove_all(prefix);
+  const IdType chunk_size = 200001;
+  auto version = InfoVersion::Parse("gar/v1").value();
+  auto string_group = CreatePropertyGroup(
+      {Property("code", string()), Property("ratio", string()),
+       Property("flag", string())},
+      FileType::CSV);
+  auto int_group =
+      CreatePropertyGroup({Property("score", int32())}, FileType::CSV);
+  auto time_group =
+      CreatePropertyGroup({Property("created", timestamp())}, FileType::CSV);
+  auto vertex_info = CreateVertexInfo("item", chunk_size,
+                                      {string_group, int_group, time_group}, {},
+                                      "vertex/item/", version);
+  auto write_file = [&](const std::string& path, const std::string& content) {
+    fs::create_directories(fs::path(prefix + path).parent_path());
+    std::ofstream(prefix + path) << content;
+  };
+  auto file_system = FileSystemFromUriOrPath(prefix).value();
+  REQUIRE(file_system
+              ->WriteValueToFile<IdType>(
+                  chunk_size,
+                  prefix + vertex_info->GetVerticesNumFilePath().value())
+              .ok());
+
+  SECTION("string values that look like numbers or booleans") {
+    write_file(vertex_info->GetFilePath(string_group, 0).value(),
+               "_graphArVertexIndex,code,ratio,flag\n"
+               "0,007,1.10,TRUE\n"
+               "1,008,2.50,FALSE\n");
+    for (auto chunk_version : {GetChunkVersion::V1, GetChunkVersion::AUTO}) {
+      auto reader = VertexPropertyArrowChunkReader::Make(vertex_info,
+                                                         string_group, prefix)
+                        .value();
+      auto result = reader->GetChunk(chunk_version);
+      REQUIRE(result.status().ok());
+      auto table = result.value();
+      REQUIRE(table->num_rows() == 2);
+      std::vector<std::pair<std::string, std::vector<std::string>>> expected = {
+          {"code", {"007", "008"}},
+          {"ratio", {"1.10", "2.50"}},
+          {"flag", {"TRUE", "FALSE"}}};
+      for (const auto& [name, values] : expected) {
+        auto column = table->GetColumnByName(name);
+        REQUIRE(column != nullptr);
+        REQUIRE(column->type()->Equals(arrow::large_utf8()));
+        for (size_t i = 0; i < values.size(); ++i) {
+          auto scalar = std::static_pointer_cast<arrow::LargeStringScalar>(
+              column->GetScalar(i).ValueOrDie());
+          REQUIRE(scalar->value->ToString() == values[i]);
+        }
+      }
+    }
+  }
+
+  SECTION("int32 values after a long run of empty values") {
+    std::string content = "_graphArVertexIndex,score\n";
+    for (IdType i = 0; i + 1 < chunk_size; ++i) {
+      content += std::to_string(i) + ",\n";
+    }
+    content += std::to_string(chunk_size - 1) + ",42\n";
+    write_file(vertex_info->GetFilePath(int_group, 0).value(), content);
+    auto reader =
+        VertexPropertyArrowChunkReader::Make(vertex_info, int_group, prefix)
+            .value();
+    auto result = reader->GetChunk(GetChunkVersion::V1);
+    REQUIRE(result.status().ok());
+    auto table = result.value();
+    REQUIRE(table->num_rows() == chunk_size);
+    auto column = table->GetColumnByName("score");
+    REQUIRE(column != nullptr);
+    REQUIRE(column->type()->Equals(arrow::int32()));
+    REQUIRE(column->null_count() == chunk_size - 1);
+    auto last = column->GetScalar(chunk_size - 1).ValueOrDie();
+    REQUIRE(last->Equals(arrow::Int32Scalar(42)));
+  }
+
+  SECTION("timestamp values with a zone offset") {
+    write_file(vertex_info->GetFilePath(time_group, 0).value(),
+               "_graphArVertexIndex,created\n"
+               "0,2020-02-29T10:00:00Z\n"
+               "1,2020-02-29T12:30:00+02:00\n");
+    for (auto chunk_version : {GetChunkVersion::V1, GetChunkVersion::AUTO}) {
+      auto reader =
+          VertexPropertyArrowChunkReader::Make(vertex_info, time_group, prefix)
+              .value();
+      auto result = reader->GetChunk(chunk_version);
+      REQUIRE(result.status().ok());
+      auto table = result.value();
+      REQUIRE(table->num_rows() == 2);
+      auto column = table->GetColumnByName("created");
+      REQUIRE(column != nullptr);
+      auto type = arrow::timestamp(arrow::TimeUnit::MILLI);
+      REQUIRE(column->type()->Equals(type));
+      std::vector<int64_t> expected = {1582970400000, 1582972200000};
+      for (size_t i = 0; i < expected.size(); ++i) {
+        auto scalar = column->GetScalar(i).ValueOrDie();
+        REQUIRE(scalar->Equals(arrow::TimestampScalar(expected[i], type)));
+      }
+    }
   }
 }
 
