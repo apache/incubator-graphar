@@ -19,12 +19,17 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <numeric>
+#include <utility>
+#include <vector>
 
 #include "arrow/api.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include "./util.h"
 #include "graphar/api/arrow_reader.h"
+#include "graphar/api/high_level_reader.h"
 #include "graphar/reader_util.h"
 #include "parquet/arrow/writer.h"
 
@@ -873,6 +878,234 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
   }
 }
 
+TEST_CASE_METHOD(GlobalFixture, "VertexDegrees") {
+  std::string path =
+      test_data_dir + "/ldbc_sample/parquet/ldbc_sample.graph.yml";
+  std::string src_type = "person", edge_type = "knows", dst_type = "person";
+  const IdType vertex_num = 903;
+  const IdType edge_num = 6626;
+  auto maybe_graph_info = GraphInfo::Load(path);
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+  const std::string& prefix = graph_info->GetPrefix();
+
+  // compute the expected degrees from the adjacency list
+  std::vector<IdType> expected_out(static_cast<size_t>(vertex_num), 0);
+  std::vector<IdType> expected_in(static_cast<size_t>(vertex_num), 0);
+  auto maybe_edges =
+      EdgesCollection::Make(graph_info, src_type, edge_type, dst_type,
+                            AdjListType::ordered_by_source);
+  REQUIRE(maybe_edges.status().ok());
+  auto edges = maybe_edges.value();
+  for (auto it = edges->begin(); it != edges->end(); ++it) {
+    auto src = it.source();
+    auto dst = it.destination();
+    REQUIRE(src >= 0);
+    REQUIRE(src < vertex_num);
+    REQUIRE(dst >= 0);
+    REQUIRE(dst < vertex_num);
+    expected_out[static_cast<size_t>(src)]++;
+    expected_in[static_cast<size_t>(dst)]++;
+  }
+
+  SECTION("GetVertexDegrees for ordered_by_source") {
+    auto maybe_degrees = util::GetVertexDegrees(
+        edge_info, prefix, AdjListType::ordered_by_source, 0, vertex_num);
+    REQUIRE(maybe_degrees.status().ok());
+    auto degrees = maybe_degrees.value();
+    REQUIRE(degrees == expected_out);
+    REQUIRE(degrees[297] == 53);
+    REQUIRE(std::accumulate(degrees.begin(), degrees.end(), IdType{0}) ==
+            edge_num);
+  }
+
+  SECTION("GetVertexDegrees for ordered_by_dest") {
+    auto maybe_degrees = util::GetVertexDegrees(
+        edge_info, prefix, AdjListType::ordered_by_dest, 0, vertex_num);
+    REQUIRE(maybe_degrees.status().ok());
+    auto degrees = maybe_degrees.value();
+    REQUIRE(degrees == expected_in);
+    REQUIRE(std::accumulate(degrees.begin(), degrees.end(), IdType{0}) ==
+            edge_num);
+  }
+
+  SECTION("GetVertexDegrees for a range of vertices") {
+    auto maybe_full = util::GetVertexDegrees(
+        edge_info, prefix, AdjListType::ordered_by_source, 0, vertex_num);
+    REQUIRE(maybe_full.status().ok());
+    const auto& full = maybe_full.value();
+    std::vector<std::pair<IdType, IdType>> ranges = {
+        {0, 0},     {10, 10},   {0, 1},     {99, 101}, {95, 205},
+        {100, 200}, {897, 903}, {900, 903}, {903, 903}};
+    for (const auto& range : ranges) {
+      auto maybe_degrees = util::GetVertexDegrees(
+          edge_info, prefix, AdjListType::ordered_by_source, range.first,
+          range.second);
+      REQUIRE(maybe_degrees.status().ok());
+      std::vector<IdType> expected(full.begin() + range.first,
+                                   full.begin() + range.second);
+      REQUIRE(maybe_degrees.value() == expected);
+    }
+
+    auto maybe_in_degrees = util::GetVertexDegrees(
+        edge_info, prefix, AdjListType::ordered_by_dest, 95, 205);
+    REQUIRE(maybe_in_degrees.status().ok());
+    REQUIRE(maybe_in_degrees.value() ==
+            std::vector<IdType>(expected_in.begin() + 95,
+                                expected_in.begin() + 205));
+  }
+
+  SECTION("GetVertexDegrees rejects invalid ranges") {
+    REQUIRE(util::GetVertexDegrees(edge_info, prefix,
+                                   AdjListType::ordered_by_source, -1, 2)
+                .status()
+                .IsInvalid());
+    REQUIRE(util::GetVertexDegrees(edge_info, prefix,
+                                   AdjListType::ordered_by_source, 5, 4)
+                .status()
+                .IsInvalid());
+    REQUIRE(util::GetVertexDegrees(edge_info, prefix,
+                                   AdjListType::ordered_by_source, 0,
+                                   vertex_num + 1)
+                .status()
+                .IsIndexError());
+    REQUIRE(util::GetVertexDegrees(edge_info, prefix,
+                                   AdjListType::ordered_by_source, vertex_num,
+                                   vertex_num + 1)
+                .status()
+                .IsIndexError());
+    REQUIRE(util::GetVertexDegrees(edge_info, prefix,
+                                   AdjListType::unordered_by_source, 0, 10)
+                .status()
+                .IsInvalid());
+  }
+
+  SECTION("AdjListOffsetArrowChunkReader degrees") {
+    auto maybe_reader = AdjListOffsetArrowChunkReader::Make(
+        graph_info, src_type, edge_type, dst_type,
+        AdjListType::ordered_by_source);
+    REQUIRE(maybe_reader.status().ok());
+    auto reader = maybe_reader.value();
+
+    auto maybe_degrees = reader->GetDegrees(0, vertex_num);
+    REQUIRE(maybe_degrees.status().ok());
+    REQUIRE(maybe_degrees.value() == expected_out);
+
+    auto maybe_degree = reader->GetDegree(297);
+    REQUIRE(maybe_degree.status().ok());
+    REQUIRE(maybe_degree.value() == 53);
+
+    auto maybe_range = reader->GetDegrees(95, 205);
+    REQUIRE(maybe_range.status().ok());
+    REQUIRE(maybe_range.value() ==
+            std::vector<IdType>(expected_out.begin() + 95,
+                                expected_out.begin() + 205));
+
+    auto maybe_empty = reader->GetDegrees(vertex_num, vertex_num);
+    REQUIRE(maybe_empty.status().ok());
+    REQUIRE(maybe_empty.value().empty());
+
+    REQUIRE(reader->GetDegrees(-1, 2).status().IsInvalid());
+    REQUIRE(reader->GetDegrees(5, 4).status().IsInvalid());
+    REQUIRE(reader->GetDegrees(0, vertex_num + 1).status().IsIndexError());
+    REQUIRE(reader->GetDegree(-1).status().IsInvalid());
+    REQUIRE(reader->GetDegree(vertex_num).status().IsIndexError());
+
+    auto maybe_last = reader->GetDegree(vertex_num - 1);
+    REQUIRE(maybe_last.status().ok());
+    REQUIRE(maybe_last.value() == expected_out[vertex_num - 1]);
+
+    auto maybe_dest_reader = AdjListOffsetArrowChunkReader::Make(
+        graph_info, src_type, edge_type, dst_type,
+        AdjListType::ordered_by_dest);
+    REQUIRE(maybe_dest_reader.status().ok());
+    auto dest_reader = maybe_dest_reader.value();
+    auto maybe_in_degrees = dest_reader->GetDegrees(0, vertex_num);
+    REQUIRE(maybe_in_degrees.status().ok());
+    REQUIRE(maybe_in_degrees.value() == expected_in);
+    auto maybe_in_degree = dest_reader->GetDegree(297);
+    REQUIRE(maybe_in_degree.status().ok());
+    REQUIRE(maybe_in_degree.value() == expected_in[297]);
+  }
+}
+
+TEST_CASE_METHOD(GlobalFixture, "VertexDegreesWithDamagedAdjList") {
+  namespace fs = std::filesystem;
+  std::string src_dir = test_data_dir + "/ldbc_sample/parquet";
+  fs::path dst_dir = fs::temp_directory_path() / "gar_damaged_adj_list";
+  fs::remove_all(dst_dir);
+  fs::copy(src_dir, dst_dir, fs::copy_options::recursive);
+
+  // damage every adjacency list file of the edge type
+  int damaged_files = 0;
+  for (const auto& layout :
+       fs::directory_iterator(dst_dir / "edge/person_knows_person")) {
+    if (!layout.is_directory()) {
+      continue;
+    }
+    fs::path adj_list_dir = layout.path() / "adj_list";
+    if (!fs::exists(adj_list_dir)) {
+      continue;
+    }
+    for (const auto& entry : fs::recursive_directory_iterator(adj_list_dir)) {
+      if (!entry.is_regular_file()) {
+        continue;
+      }
+      std::ofstream out(entry.path(), std::ios::binary | std::ios::trunc);
+      REQUIRE(out.good());
+      out << "damaged adjacency list file";
+      out.close();
+      REQUIRE(out.good());
+      ++damaged_files;
+    }
+  }
+  REQUIRE(damaged_files > 0);
+
+  std::string src_type = "person", edge_type = "knows", dst_type = "person";
+  auto maybe_graph_info =
+      GraphInfo::Load((dst_dir / "ldbc_sample.graph.yml").string());
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+
+  auto maybe_expected_graph_info =
+      GraphInfo::Load(src_dir + "/ldbc_sample.graph.yml");
+  REQUIRE(maybe_expected_graph_info.status().ok());
+  auto expected_graph_info = maybe_expected_graph_info.value();
+  auto expected_edge_info =
+      expected_graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(expected_edge_info != nullptr);
+
+  for (auto adj_list_type :
+       {AdjListType::ordered_by_source, AdjListType::ordered_by_dest}) {
+    auto expected = util::GetVertexDegrees(expected_edge_info,
+                                           expected_graph_info->GetPrefix(),
+                                           adj_list_type, 0, 903);
+    REQUIRE(expected.status().ok());
+    auto result = util::GetVertexDegrees(edge_info, graph_info->GetPrefix(),
+                                         adj_list_type, 0, 903);
+    REQUIRE(result.status().ok());
+    REQUIRE(result.value() == expected.value());
+    REQUIRE(std::accumulate(result.value().begin(), result.value().end(),
+                            IdType{0}) == 6626);
+  }
+
+  auto maybe_reader = AdjListOffsetArrowChunkReader::Make(
+      graph_info, src_type, edge_type, dst_type,
+      AdjListType::ordered_by_source);
+  REQUIRE(maybe_reader.status().ok());
+  auto maybe_degrees = maybe_reader.value()->GetDegrees(0, 903);
+  REQUIRE(maybe_degrees.status().ok());
+  REQUIRE(std::accumulate(maybe_degrees.value().begin(),
+                          maybe_degrees.value().end(), IdType{0}) == 6626);
+  REQUIRE(maybe_degrees.value()[297] == 53);
+
+  fs::remove_all(dst_dir);
+}
+
 TEST_CASE_METHOD(GlobalFixture, "MultiRowGroupOffsetTest") {
   // copy the sample graph and rewrite the offset files of the edges with
   // small row groups, so that the offset column is read as several chunks
@@ -955,6 +1188,39 @@ TEST_CASE_METHOD(GlobalFixture, "MultiRowGroupOffsetTest") {
       REQUIRE(result.status().ok());
       REQUIRE(result.value() == expected.value());
     }
+  }
+
+  SECTION("GetVertexDegrees") {
+    auto expected_edge_info =
+        expected_graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+    auto maybe_expected = util::GetVertexDegrees(
+        expected_edge_info, expected_graph_info->GetPrefix(),
+        AdjListType::ordered_by_source, 0, 903);
+    REQUIRE(maybe_expected.status().ok());
+    const auto& expected = maybe_expected.value();
+    std::vector<std::pair<IdType, IdType>> ranges = {
+        {0, 0}, {0, 903}, {95, 205}, {100, 200}, {897, 903}, {900, 903}};
+    for (const auto& range : ranges) {
+      auto result = util::GetVertexDegrees(edge_info, graph_info->GetPrefix(),
+                                           AdjListType::ordered_by_source,
+                                           range.first, range.second);
+      REQUIRE(result.status().ok());
+      std::vector<IdType> expected_range(expected.begin() + range.first,
+                                         expected.begin() + range.second);
+      REQUIRE(result.value() == expected_range);
+    }
+    auto maybe_reader = AdjListOffsetArrowChunkReader::Make(
+        graph_info, src_type, edge_type, dst_type,
+        AdjListType::ordered_by_source);
+    REQUIRE(maybe_reader.status().ok());
+    auto reader = maybe_reader.value();
+    auto maybe_range = reader->GetDegrees(95, 205);
+    REQUIRE(maybe_range.status().ok());
+    REQUIRE(maybe_range.value() ==
+            std::vector<IdType>(expected.begin() + 95, expected.begin() + 205));
+    auto maybe_degree = reader->GetDegree(297);
+    REQUIRE(maybe_degree.status().ok());
+    REQUIRE(maybe_degree.value() == expected[297]);
   }
 
   fs::remove_all(dst_dir);

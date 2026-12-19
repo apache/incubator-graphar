@@ -424,6 +424,30 @@ class AdjListOffsetArrowChunkReader {
   Result<std::shared_ptr<arrow::Array>> GetChunk();
 
   /**
+   * @brief Get the degree of the vertex with the specific internal id, read
+   *    from the two offsets that bound it. Only the offset chunk containing
+   *    the vertex is read; no adjacency chunk is read.
+   *
+   * @param id the internal vertex id.
+   * @return The number of edges of the vertex, or Status::IndexError if the
+   *    vertex id is out of range.
+   */
+  Result<IdType> GetDegree(IdType id) const noexcept;
+
+  /**
+   * @brief Get the degrees of the vertices in the range [begin, end), read
+   *    from the offset chunks. Only the offset chunks touched by the range
+   *    are read, each of them once; no adjacency chunk is read.
+   *
+   * @param begin the first internal vertex id of the range (inclusive).
+   * @param end the internal vertex id after the last one of the range
+   *    (exclusive).
+   * @return The number of edges of each vertex, indexed from begin.
+   */
+  Result<std::vector<IdType>> GetDegrees(IdType begin,
+                                         IdType end) const noexcept;
+
+  /**
    * @brief Sets chunk position indicator to next chunk.
    *     if current chunk is the last chunk, will return Status::IndexError
    * error.

@@ -46,6 +46,25 @@ Result<std::pair<IdType, IdType>> GetAdjListOffsetOfVertex(
     const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
     AdjListType adj_list_type, IdType vid) noexcept;
 
+/**
+ * @brief Get the degrees of the vertices in the range [begin, end).
+ *
+ * Only the vertex count file and the offset files touched by the range are
+ * read; no adjacent list file is read.
+ *
+ * @param edge_info edge info
+ * @param prefix prefix of the payload files
+ * @param adj_list_type adj list type, must be ordered_by_source or
+ *        ordered_by_dest
+ * @param begin the first vertex id of the range (inclusive)
+ * @param end the vertex id after the last one of the range (exclusive)
+ *
+ * @return the degree of each vertex in the range, indexed from begin
+ */
+Result<std::vector<IdType>> GetVertexDegrees(
+    const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
+    AdjListType adj_list_type, IdType begin, IdType end) noexcept;
+
 Result<IdType> GetVertexChunkNum(
     const std::string& prefix,
     const std::shared_ptr<VertexInfo>& vertex_info) noexcept;
