@@ -58,7 +58,7 @@ jobs:
       run:
         working-directory: "rust"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -105,7 +105,7 @@ jobs:
           sudo apt-get install -y libboost-graph-dev ccache libcurl4-openssl-dev doxygen lcov cmake
 
       - name: Spell Check
-        uses: crate-ci/typos@v1.29.4
+        uses: crate-ci/typos@v1.53.0
         with:
           files: rust/
         timeout-minutes: 10
@@ -157,7 +157,7 @@ jobs:
         run: cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }} # required for private repos or protected branches
           files: lcov.info

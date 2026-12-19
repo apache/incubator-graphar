@@ -57,14 +57,14 @@ jobs:
       GAR_TEST_DATA: ${{ github.workspace }}/testing/
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Pull the testing/ submodule so the cross-language interop test
           # (info.TestLoadAllFixtures) has real C++/Java/Rust fixtures to load.
           submodules: true
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
           cache-dependency-path: go/graphar/go.sum
@@ -101,7 +101,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: matrix.go == 'stable'
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: go/graphar/coverage.out
@@ -113,10 +113,10 @@ jobs:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || !contains(github.event.pull_request.title, 'WIP') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           # golangci-lint v2.3.1 is the last v2 release built for Go 1.23;
           # keep the lint job on the go.mod floor.
