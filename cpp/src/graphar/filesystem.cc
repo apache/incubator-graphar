@@ -105,7 +105,10 @@ std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
       // from the first block of the file
       auto scan_options = std::make_shared<ds::CsvFragmentScanOptions>();
       for (const auto& field : schema->fields()) {
-        if (!arrow::is_nested(field->type()->id())) {
+        // timestamps are still inferred: the CSV reader rejects values with a
+        // zone offset for a timestamp type without a time zone
+        auto id = field->type()->id();
+        if (!arrow::is_nested(id) && id != arrow::Type::TIMESTAMP) {
           scan_options->convert_options.column_types[field->name()] =
               field->type();
         }

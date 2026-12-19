@@ -1089,9 +1089,11 @@ TEST_CASE("CsvChunkReadWithPropertyTypes") {
       FileType::CSV);
   auto int_group =
       CreatePropertyGroup({Property("score", int32())}, FileType::CSV);
-  auto vertex_info =
-      CreateVertexInfo("item", chunk_size, {string_group, int_group}, {},
-                       "vertex/item/", version);
+  auto time_group =
+      CreatePropertyGroup({Property("created", timestamp())}, FileType::CSV);
+  auto vertex_info = CreateVertexInfo("item", chunk_size,
+                                      {string_group, int_group, time_group}, {},
+                                      "vertex/item/", version);
   auto write_file = [&](const std::string& path, const std::string& content) {
     fs::create_directories(fs::path(prefix + path).parent_path());
     std::ofstream(prefix + path) << content;
@@ -1153,6 +1155,31 @@ TEST_CASE("CsvChunkReadWithPropertyTypes") {
     REQUIRE(column->null_count() == chunk_size - 1);
     auto last = column->GetScalar(chunk_size - 1).ValueOrDie();
     REQUIRE(last->Equals(arrow::Int32Scalar(42)));
+  }
+
+  SECTION("timestamp values with a zone offset") {
+    write_file(vertex_info->GetFilePath(time_group, 0).value(),
+               "_graphArVertexIndex,created\n"
+               "0,2020-02-29T10:00:00Z\n"
+               "1,2020-02-29T12:30:00+02:00\n");
+    for (auto chunk_version : {GetChunkVersion::V1, GetChunkVersion::AUTO}) {
+      auto reader =
+          VertexPropertyArrowChunkReader::Make(vertex_info, time_group, prefix)
+              .value();
+      auto result = reader->GetChunk(chunk_version);
+      REQUIRE(result.status().ok());
+      auto table = result.value();
+      REQUIRE(table->num_rows() == 2);
+      auto column = table->GetColumnByName("created");
+      REQUIRE(column != nullptr);
+      auto type = arrow::timestamp(arrow::TimeUnit::MILLI);
+      REQUIRE(column->type()->Equals(type));
+      std::vector<int64_t> expected = {1582970400000, 1582972200000};
+      for (size_t i = 0; i < expected.size(); ++i) {
+        auto scalar = column->GetScalar(i).ValueOrDie();
+        REQUIRE(scalar->Equals(arrow::TimestampScalar(expected[i], type)));
+      }
+    }
   }
 }
 

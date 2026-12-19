@@ -76,7 +76,7 @@ class FileSystem {
    * @param options Row filter and columns to be selected
    * @param schema The expected types of the columns. The columns of a CSV file
    * that are in the schema are read with these types instead of types guessed
-   * from the data.
+   * from the data, except nested and timestamp columns.
    * @return A Result containing a std::shared_ptr to an arrow::Table if
    * successful, or an error Status if unsuccessful.
    */
