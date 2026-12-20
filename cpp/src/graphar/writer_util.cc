@@ -38,6 +38,8 @@ arrow::csv::WriteOptions WriterOptions::getCsvOption() const {
 std::shared_ptr<parquet::WriterProperties>
 WriterOptions::getParquetWriterProperties() const {
   parquet::WriterProperties::Builder builder;
+  // ZSTD also without a Parquet option, as for ORC
+  builder.compression(arrow::Compression::ZSTD);
   if (parquetOption_) {
     builder
         .dictionary_pagesize_limit(parquetOption_->dictionary_pagesize_limit)
