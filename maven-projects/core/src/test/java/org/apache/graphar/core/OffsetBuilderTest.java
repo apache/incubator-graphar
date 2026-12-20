@@ -129,4 +129,40 @@ public class OffsetBuilderTest {
                 () -> OffsetBuilder.forVertexChunk(0, 4, 0, offsets::add));
         assertEquals(List.of(), offsets);
     }
+
+    @Test
+    public void overflowingEdgeCountEmitsNothing() throws Exception {
+        OffsetBuilder builder = new OffsetBuilder(0, 3, offsets::add);
+        builder.place(0, 0);
+
+        assertThrows(ArithmeticException.class, () -> builder.place(1, Long.MAX_VALUE));
+        assertEquals(List.of(0L), offsets);
+
+        builder.place(1, 1);
+        builder.finish(2);
+        assertEquals(List.of(0L, 1L, 2L, 2L), offsets);
+    }
+
+    @Test
+    public void firstEdgeMustHaveNoEdgesBeforeIt() throws Exception {
+        OffsetBuilder builder = new OffsetBuilder(0, 3, offsets::add);
+
+        assertThrows(IllegalStateException.class, () -> builder.place(2, 3));
+        assertEquals(List.of(0L), offsets);
+
+        builder.place(2, 0);
+        builder.finish(1);
+        assertEquals(List.of(0L, 0L, 0L, 1L), offsets);
+    }
+
+    @Test
+    public void partitionWithoutPlacedEdgesMustFinishWithZero() throws Exception {
+        OffsetBuilder builder = new OffsetBuilder(0, 3, offsets::add);
+
+        assertThrows(IllegalStateException.class, () -> builder.finish(2));
+        assertEquals(List.of(0L), offsets);
+
+        builder.finish(0);
+        assertEquals(List.of(0L, 0L, 0L, 0L), offsets);
+    }
 }
