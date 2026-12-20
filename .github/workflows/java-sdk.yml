@@ -30,6 +30,7 @@ on:
       - 'maven-projects/storage-s3/**'
       - 'maven-projects/io-api/**'
       - 'maven-projects/io-parquet/**'
+      - 'maven-projects/io-orc/**'
       - 'maven-projects/core/**'
       - 'maven-projects/reader/**'
       - 'maven-projects/validator/**'
@@ -47,6 +48,7 @@ on:
       - 'maven-projects/storage-s3/**'
       - 'maven-projects/io-api/**'
       - 'maven-projects/io-parquet/**'
+      - 'maven-projects/io-orc/**'
       - 'maven-projects/core/**'
       - 'maven-projects/reader/**'
       - 'maven-projects/validator/**'
@@ -61,7 +63,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      SDK_MODULES: storage-api,storage-local,io-api,io-parquet,storage-s3,core,reader,writer,validator
+      SDK_MODULES: storage-api,storage-local,io-api,io-parquet,io-orc,storage-s3,core,reader,writer,validator
     steps:
       - uses: actions/checkout@v7
         with:
