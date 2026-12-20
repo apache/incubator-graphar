@@ -71,13 +71,13 @@ jobs:
           - "24.0.0-1"
           - "latest"
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Restore ccache
       id: restore-ccache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ runner.os }}-ccache-arrow-${{ matrix.arrow-version }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -187,10 +187,11 @@ jobs:
 
     - name: Upload coverage reports to Codecov
       if: matrix.arrow-version == 'latest'
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         flags: cpp
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     - name: test release build type
       working-directory: "cpp"
@@ -225,7 +226,7 @@ jobs:
 
     - name: Upload libgraphar.a artifact
       if: matrix.arrow-version == 'latest' && github.event_name == 'push'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ubuntu-libgraphar.a
         path: cpp/build-static/libgraphar.a
@@ -233,7 +234,7 @@ jobs:
     # Only pushes to main save the cache; PR runs would each write a new copy.
     - name: Save ccache
       if: github.event_name == 'push'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
@@ -248,13 +249,13 @@ jobs:
       fail-fast: false
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Restore ccache
       id: restore-ccache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ~/Library/Caches/ccache
         key: ${{ runner.os }}-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -314,14 +315,14 @@ jobs:
 
     - name: Upload libgraphar.a artifact
       if: github.event_name == 'push'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: macos-${{ matrix.macos-version }}-libgraphar.a
         path: cpp/build-static/libgraphar.a
 
     - name: Save ccache
       if: github.event_name == 'push'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ~/Library/Caches/ccache
         key: ${{ steps.restore-ccache.outputs.cache-primary-key }}

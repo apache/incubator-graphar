@@ -43,14 +43,20 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 /**
- * Loads every {@code *.graph.yml} of the canonical {@code testing} data repository, the same
- * metadata the C++ implementation reads, and checks that each one is valid and survives a
- * dump-and-reload with identical semantic content.
+ * Loads every {@code *.graph.yml} of the canonical {@code testing} data repository, except the
+ * conformance cases, the same metadata the C++ implementation reads, and checks that each one is
+ * valid and survives a dump-and-reload with identical semantic content.
  */
 @RunWith(Parameterized.class)
 public class TestDataRepositoryMetadataTest {
 
     private static final String GRAPH_FILE_SUFFIX = ".graph.yml";
+
+    /**
+     * The shared conformance cases, some of them invalid on purpose. They are run by the
+     * conformance test of {@code graphar-reader}.
+     */
+    private static final String CONFORMANCE_DIRECTORY = "conformance";
 
     private static final String LEGACY_VERTEX_LABEL_KEY =
             "names the vertex type with the legacy key 'label'; the current key, which C++"
@@ -108,6 +114,7 @@ public class TestDataRepositoryMetadataTest {
         try (Stream<Path> walk = Files.walk(root)) {
             files =
                     walk.filter(Files::isRegularFile)
+                            .filter(p -> !root.relativize(p).startsWith(CONFORMANCE_DIRECTORY))
                             .filter(p -> p.getFileName().toString().endsWith(GRAPH_FILE_SUFFIX))
                             .map(p -> root.relativize(p).toString())
                             .sorted()
