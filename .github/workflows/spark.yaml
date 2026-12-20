@@ -155,9 +155,11 @@ jobs:
         scripts/get-neo4j-to-home.sh
         export NEO4J_HOME="${HOME}/neo4j-community-4.4.23"
         export PATH="${NEO4J_HOME}/bin":"${PATH}"
-        neo4j-admin set-initial-password neo4j
+        # Neo4j 4.4 runs only on Java 11 (it fails on 17 with "Cannot to link
+        # java.nio.DirectByteBuffer"); Spark and GraphAr keep Java 17.
+        JAVA_HOME=${JAVA_HOME_11_X64} neo4j-admin set-initial-password neo4j
 
-        scripts/deploy-neo4j-movie-data.sh
+        JAVA_HOME=${JAVA_HOME_11_X64} scripts/deploy-neo4j-movie-data.sh
 
         scripts/build.sh ${{ matrix.mvn-profile }}
 
@@ -166,7 +168,7 @@ jobs:
         scripts/run-neo4j2graphar.sh
 
         # clean the movie data and import from GraphAr
-        echo "match (a) -[r] -> () delete a, r;match (a) delete a;" | cypher-shell -u ${NEO4J_USR} -p ${NEO4J_PWD} -d neo4j --format plain
+        echo "match (a) -[r] -> () delete a, r;match (a) delete a;" | JAVA_HOME=${JAVA_HOME_11_X64} cypher-shell -u ${NEO4J_USR} -p ${NEO4J_PWD} -d neo4j --format plain
         scripts/run-graphar2neo4j.sh
 
     # Apache Spark version 3.4.3 is not supported by the current NebulaGraph Spark Connector.
