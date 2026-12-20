@@ -32,6 +32,13 @@ import java.util.Objects;
  * are streamed to a {@link Sink} as soon as they are known, so memory does not depend on the
  * partition size.
  *
+ * <p>The first call to {@link #place(long, long)} records the first edge of the partition, so its
+ * count must be {@code 0}. Later counts must strictly increase, since every call records one more
+ * edge; gaps are allowed, so a caller may report only the first edge of each vertex. The count
+ * passed to {@link #finish(long)} must exceed the last of them, or be {@code 0} if no edge was
+ * placed. A count that breaks these rules would produce wrong offsets that still look valid, so it
+ * is rejected before anything is emitted, and the builder stays usable.
+ *
  * <p>Instances are not thread-safe.
  */
 public final class OffsetBuilder {
@@ -50,6 +57,8 @@ public final class OffsetBuilder {
     private final long endVertex;
     private final Sink sink;
     private long nextVertex;
+    private long minEdgeCount;
+    private boolean placedAny;
     private long offsetCount;
     private boolean finished;
 
@@ -87,6 +96,8 @@ public final class OffsetBuilder {
      * @param sink the receiver of the offsets
      * @return a builder that emits {@code width + 1} offsets
      * @throws IOException if the sink fails
+     * @throws IllegalArgumentException if {@code vertexChunkIndex} is not a chunk of {@code
+     *     vertexCount} vertices; a vertex type without vertices has no chunks
      */
     public static OffsetBuilder forVertexChunk(
             long vertexChunkIndex, long vertexChunkSize, long vertexCount, Sink sink)
@@ -107,7 +118,10 @@ public final class OffsetBuilder {
      * @param vertex the aligned vertex of the edge
      * @param edgesBefore the number of edges of this partition placed before this edge
      * @throws IOException if the sink fails
-     * @throws IllegalStateException if the vertex is out of order or outside the partition
+     * @throws IllegalStateException if the vertex is out of order or outside the partition, if this
+     *     is the first edge and {@code edgesBefore} is not {@code 0}, or if {@code edgesBefore}
+     *     does not exceed the count of the previous edge
+     * @throws ArithmeticException if {@code edgesBefore} is {@link Long#MAX_VALUE}
      */
     public void place(long vertex, long edgesBefore) throws IOException {
         if (finished) {
@@ -123,7 +137,18 @@ public final class OffsetBuilder {
                             + endVertex
                             + ").");
         }
+        if (!placedAny && edgesBefore != 0) {
+            throw new IllegalStateException(
+                    "The first edge of a partition has no edges before it, got "
+                            + edgesBefore
+                            + ".");
+        }
+        requireEdgeCount(edgesBefore);
+        // Computed before any offset is emitted, so an overflow leaves the builder unchanged.
+        long nextMinEdgeCount = Math.addExact(edgesBefore, 1);
         advanceTo(vertex, edgesBefore);
+        minEdgeCount = nextMinEdgeCount;
+        placedAny = true;
     }
 
     /**
@@ -131,13 +156,33 @@ public final class OffsetBuilder {
      *
      * @param edgeCount the total number of edges in the partition
      * @throws IOException if the sink fails
+     * @throws IllegalStateException if {@code edgeCount} is less than the number of edges placed,
+     *     or is not {@code 0} when no edge was placed
      */
     public void finish(long edgeCount) throws IOException {
         if (finished) {
             throw new IllegalStateException("The offsets of this partition are already finished.");
         }
+        if (!placedAny && edgeCount != 0) {
+            throw new IllegalStateException(
+                    "No edge was placed in this partition, so its edge count must be 0, got "
+                            + edgeCount
+                            + ".");
+        }
+        requireEdgeCount(edgeCount);
         advanceTo(endVertex, edgeCount);
         finished = true;
+    }
+
+    private void requireEdgeCount(long edgeCount) {
+        if (edgeCount < minEdgeCount) {
+            throw new IllegalStateException(
+                    "Edge count "
+                            + edgeCount
+                            + " goes back; it must be at least "
+                            + minEdgeCount
+                            + ".");
+        }
     }
 
     private void advanceTo(long vertex, long edgeCount) throws IOException {

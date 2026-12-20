@@ -22,7 +22,6 @@ package org.apache.graphar.validator;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +30,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.LongFunction;
 import org.apache.graphar.core.ChunkMath;
+import org.apache.graphar.core.ControlFileCodec;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
@@ -403,25 +403,12 @@ public final class DatasetValidator {
         }
         try {
             InputFile file = storage.inputFile(uri);
-            if (file.size() != Long.BYTES) {
-                report.add(
-                        ValidationIssue.Kind.CONTROL_FILE_INVALID,
-                        uri,
-                        "A control file holds exactly one INT64, found " + file.size() + " bytes.");
-                return null;
-            }
-            ByteBuffer bytes = ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            ControlFileCodec.checkSize(file.size());
+            byte[] bytes = new byte[ControlFileCodec.SIZE];
             try (SeekableInput input = file.open()) {
-                input.readFully(bytes);
+                input.readFully(ByteBuffer.wrap(bytes));
             }
-            long value = bytes.flip().getLong();
-            if (value < 0) {
-                report.add(
-                        ValidationIssue.Kind.CONTROL_FILE_INVALID,
-                        uri,
-                        "A control value must be non-negative, found " + value + ".");
-                return null;
-            }
+            long value = ControlFileCodec.decode(bytes);
             report.fileChecked();
             return value;
         } catch (IOException | RuntimeException exception) {

@@ -26,7 +26,7 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>spark</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
     <!--
@@ -35,13 +35,12 @@
       are kept out of the library and built with the spark-3.5 profile only.
     -->
     <artifactId>graphar-spark-examples</artifactId>
-    <version>${graphar.version}</version>
     <packaging>jar</packaging>
     <dependencies>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-commons</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.spark</groupId>

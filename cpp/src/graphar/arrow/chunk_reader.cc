@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -730,6 +731,11 @@ Result<IdType> AdjListArrowChunkReader::GetRowNumOfChunk() {
   return chunk_table_->num_rows();
 }
 
+Result<std::vector<std::vector<IdType>>> AdjListArrowChunkReader::GetNeighbors(
+    const std::vector<IdType>& ids) const noexcept {
+  return util::GetVertexNeighbors(edge_info_, prefix_, adj_list_type_, ids);
+}
+
 Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
     const std::shared_ptr<EdgeInfo>& edge_info, AdjListType adj_list_type,
     const std::string& prefix) {
@@ -824,6 +830,24 @@ AdjListOffsetArrowChunkReader::GetChunk() {
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
   return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));
+}
+
+Result<IdType> AdjListOffsetArrowChunkReader::GetDegree(
+    IdType id) const noexcept {
+  if (id == std::numeric_limits<IdType>::max()) {
+    return Status::IndexError("Internal vertex id ", id,
+                              " is out of range of edge ",
+                              edge_info_->GetEdgeType(), " of adj list type ",
+                              AdjListTypeToString(adj_list_type_), ".");
+  }
+  GAR_ASSIGN_OR_RAISE(auto degrees, GetDegrees(id, id + 1));
+  return degrees[0];
+}
+
+Result<std::vector<IdType>> AdjListOffsetArrowChunkReader::GetDegrees(
+    IdType begin, IdType end) const noexcept {
+  return util::GetVertexDegrees(edge_info_, prefix_, adj_list_type_, begin,
+                                end);
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {

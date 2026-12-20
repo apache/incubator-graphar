@@ -24,6 +24,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'maven-projects/pom.xml'
       - 'maven-projects/info/**'
@@ -34,6 +35,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'maven-projects/pom.xml'
       - 'maven-projects/info/**'
@@ -49,18 +51,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Set up Java 11
-      uses: actions/setup-java@v5
+      uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: '11'
 
     - name: Install Python
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v7
       with:
         python-version: '3.10'
 
@@ -99,8 +101,9 @@ jobs:
       run: make coverage_report
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         flags: pyspark
         files: ./coverage.xml
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}

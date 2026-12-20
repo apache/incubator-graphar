@@ -24,12 +24,14 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/info/**'
       - '.github/workflows/java-info.yml'
   pull_request:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/info/**'
       - '.github/workflows/java-info.yml'
 
@@ -41,15 +43,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
-          
-      - name: Install dependencies
-        run: |
-          git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
       - name: Code Format Check
         working-directory: maven-projects/info
@@ -76,8 +74,9 @@ jobs:
           mvn jacoco:report --no-transfer-progress
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v7
         with:
           flags: java-info
           files: "./maven-projects/info/target/site/jacoco/jacoco.xml"
           token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}

@@ -41,24 +41,26 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
-import org.yaml.snakeyaml.error.YAMLException;
 
 /**
- * Loads every {@code *.graph.yml} of the canonical {@code testing} data repository, the same
- * metadata the C++ implementation reads, and checks that each one is valid and survives a
- * dump-and-reload with identical semantic content.
+ * Loads every {@code *.graph.yml} of the canonical {@code testing} data repository, except the
+ * conformance cases, the same metadata the C++ implementation reads, and checks that each one is
+ * valid and survives a dump-and-reload with identical semantic content.
  */
 @RunWith(Parameterized.class)
 public class TestDataRepositoryMetadataTest {
 
     private static final String GRAPH_FILE_SUFFIX = ".graph.yml";
 
+    /**
+     * The shared conformance cases, some of them invalid on purpose. They are run by the
+     * conformance test of {@code graphar-reader}.
+     */
+    private static final String CONFORMANCE_DIRECTORY = "conformance";
+
     private static final String LEGACY_VERTEX_LABEL_KEY =
             "names the vertex type with the legacy key 'label'; the current key, which C++"
                     + " VertexInfo::Load reads, is 'type'";
-    private static final String LEGACY_ADJ_LIST_PROPERTY_GROUPS =
-            "nests 'property_groups' inside 'adj_lists'; C++ EdgeInfo::Load silently ignores the"
-                    + " unknown key while the Java YAML loader rejects unknown properties";
 
     /**
      * Files that the Java loader rejects today. Each one is asserted to still be rejected, so the
@@ -73,9 +75,25 @@ public class TestDataRepositoryMetadataTest {
                 "java/ldbc_sample/orc/ldbc_sample.graph.yml", LEGACY_VERTEX_LABEL_KEY);
         KNOWN_LOAD_FAILURES.put(
                 "java/ldbc_sample/parquet/ldbc_sample.graph.yml", LEGACY_VERTEX_LABEL_KEY);
-        KNOWN_LOAD_FAILURES.put("ldbc/ldbc.graph.yml", LEGACY_ADJ_LIST_PROPERTY_GROUPS);
-        KNOWN_LOAD_FAILURES.put(
-                "nebula/basketballplayergraph.graph.yml", LEGACY_ADJ_LIST_PROPERTY_GROUPS);
+    }
+
+    /**
+     * Edge properties that each file declares, as {@code src_edge_dst} and property name. They
+     * guard against metadata whose properties a loader silently drops.
+     */
+    private static final Map<String, List<String[]>> EXPECTED_EDGE_PROPERTIES = new HashMap<>();
+
+    static {
+        EXPECTED_EDGE_PROPERTIES.put(
+                "ldbc/ldbc.graph.yml",
+                List.of(
+                        new String[] {"person", "studyAt", "organisation", "classYear"},
+                        new String[] {"person", "workAt", "organisation", "workFrom"}));
+        EXPECTED_EDGE_PROPERTIES.put(
+                "nebula/basketballplayergraph.graph.yml",
+                List.of(
+                        new String[] {"player", "serve", "team", "start_year"},
+                        new String[] {"player", "follow", "player", "degree"}));
     }
 
     private final String relativePath;
@@ -96,6 +114,7 @@ public class TestDataRepositoryMetadataTest {
         try (Stream<Path> walk = Files.walk(root)) {
             files =
                     walk.filter(Files::isRegularFile)
+                            .filter(p -> !root.relativize(p).startsWith(CONFORMANCE_DIRECTORY))
                             .filter(p -> p.getFileName().toString().endsWith(GRAPH_FILE_SUFFIX))
                             .map(p -> root.relativize(p).toString())
                             .sorted()
@@ -107,12 +126,14 @@ public class TestDataRepositoryMetadataTest {
     }
 
     @Test
-    public void testKnownLoadFailureIsStillRejected() {
+    public void testKnownLoadFailureIsStillRejected() throws IOException {
         String reason = KNOWN_LOAD_FAILURES.get(relativePath);
         Assume.assumeNotNull(reason);
         try {
             load(sourceUri());
-        } catch (YAMLException | IOException expected) {
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals(
+                    "Vertex metadata must have a non-empty field 'type'.", expected.getMessage());
             return;
         }
         Assert.fail(relativePath + " now loads, drop it from KNOWN_LOAD_FAILURES: " + reason);
@@ -126,6 +147,20 @@ public class TestDataRepositoryMetadataTest {
         Assert.assertTrue(
                 relativePath + ": no vertex or edge info loaded",
                 graphInfo.getVertexInfoNum() + graphInfo.getEdgeInfoNum() > 0);
+    }
+
+    @Test
+    public void testDeclaredEdgePropertiesAreLoaded() throws IOException {
+        List<String[]> expected = EXPECTED_EDGE_PROPERTIES.get(relativePath);
+        Assume.assumeNotNull(expected);
+        GraphInfo graphInfo = load(sourceUri());
+        for (String[] property : expected) {
+            EdgeInfo edge = graphInfo.getEdgeInfo(property[0], property[1], property[2]);
+            Assert.assertNotNull(relativePath + ": edge " + property[1], edge);
+            Assert.assertTrue(
+                    relativePath + ": " + property[1] + " lost " + property[3],
+                    edge.hasProperty(property[3]));
+        }
     }
 
     @Test

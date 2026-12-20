@@ -51,7 +51,6 @@ final class EdgePartitionWriter implements Closeable {
     private final OffsetBuilder offsets;
     private final Path offsetPath;
     private final DataOutputStream offsetOutput;
-    private long edgeCount;
     private Path chunkPath;
     private DataOutputStream chunkOutput;
 
@@ -81,20 +80,21 @@ final class EdgePartitionWriter implements Closeable {
 
     void accept(EdgeRecord record) throws IOException {
         long vertex = layout.getAlignedBy().equals("src") ? record.source() : record.destination();
-        offsets.place(vertex, edgeCount);
+        offsets.place(vertex, placement.rowsPlaced());
         if (chunkOutput == null) {
             chunkPath = workDirectory.resolve("chunk-" + partition + "-" + placement.chunkIndex());
             chunkOutput = SpillFiles.create(chunkPath);
         }
         codec.write(chunkOutput, record);
-        edgeCount = Math.addExact(edgeCount, 1);
         if (placement.placeRow()) {
             flushChunk();
+            placement.nextChunk();
         }
     }
 
     long finish() throws IOException {
         flushChunk();
+        long edgeCount = placement.rowsPlaced();
         offsets.finish(edgeCount);
         offsetOutput.close();
         chunks.writeOffsets(partition, offsetPath, offsets.offsetCount());
@@ -130,6 +130,5 @@ final class EdgePartitionWriter implements Closeable {
             chunkPath = null;
             chunkOutput = null;
         }
-        placement.nextChunk();
     }
 }

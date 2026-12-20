@@ -29,21 +29,30 @@ public class ControlFileCodecTest {
     @Test
     public void encodesLittleEndianInt64() {
         assertArrayEquals(new byte[] {1, 1, 0, 0, 0, 0, 0, 0}, ControlFileCodec.encode(257));
+        assertArrayEquals(new byte[8], ControlFileCodec.encode(0));
+    }
+
+    @Test
+    public void decodesWhatItEncodes() {
+        assertEquals(0L, ControlFileCodec.decode(ControlFileCodec.encode(0)));
         assertEquals(257L, ControlFileCodec.decode(ControlFileCodec.encode(257)));
         assertEquals(
                 Long.MAX_VALUE, ControlFileCodec.decode(ControlFileCodec.encode(Long.MAX_VALUE)));
     }
 
     @Test
-    public void rejectsInvalidInput() {
+    public void rejectsNegativeValues() {
         assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.encode(-1));
-        assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.decode(new byte[7]));
+        byte[] minusOne = {-1, -1, -1, -1, -1, -1, -1, -1};
+        assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.decode(minusOne));
     }
 
     @Test
-    public void chunkWidthOfTheLastChunkIsTheRemainder() {
-        assertEquals(4, ChunkMath.chunkWidth(6, 4, 0));
-        assertEquals(2, ChunkMath.chunkWidth(6, 4, 1));
-        assertThrows(IllegalArgumentException.class, () -> ChunkMath.chunkWidth(6, 4, 2));
+    public void rejectsContentThatIsNotOneInt64() {
+        assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.decode(new byte[7]));
+        assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.decode(new byte[9]));
+        assertThrows(NullPointerException.class, () -> ControlFileCodec.decode(null));
+        assertThrows(IllegalArgumentException.class, () -> ControlFileCodec.checkSize(0));
+        ControlFileCodec.checkSize(ControlFileCodec.SIZE);
     }
 }

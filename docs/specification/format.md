@@ -184,7 +184,7 @@ A reader must ignore the fields of a Yaml file that it does not know. This makes
 A graph information file which named "\<name\>.graph.yml" describes the meta information for a graph whose name is \<name\>. The content of this file includes:
 
 - the graph name;
-- the root directory path of the data files;
+- the root directory path of the data files (`prefix`). A relative path is resolved against the directory that contains the graph information file. If `prefix` is missing, it is that directory;
 - the vertex information and edge information files included;
 - the version of GraphAr.
 - extra information for the graph, could be used for user defined information.

@@ -50,6 +50,17 @@ public class EdgeChunkPlacementTest {
     }
 
     @Test
+    public void rejectsMovingPastAShortChunk() {
+        EdgeChunkPlacement placement = new EdgeChunkPlacement(2);
+        assertThrows(IllegalStateException.class, placement::nextChunk);
+
+        assertFalse(placement.placeRow());
+        assertThrows(IllegalStateException.class, placement::nextChunk);
+        assertEquals(0, placement.chunkIndex());
+        assertEquals(1, placement.rowsInChunk());
+    }
+
+    @Test
     public void rejectsANonPositiveChunkSize() {
         assertThrows(IllegalArgumentException.class, () -> new EdgeChunkPlacement(0));
     }

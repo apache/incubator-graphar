@@ -24,6 +24,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'maven-projects/pom.xml'
       - 'maven-projects/info/**'
@@ -33,6 +34,7 @@ on:
     branches:
       - main
     paths:
+      - 'testing'
       - 'maven-projects/spark/**'
       - 'maven-projects/pom.xml'
       - 'maven-projects/info/**'
@@ -48,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     env:
-      GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
+      GAR_TEST_DATA: ${{ github.workspace }}/testing/
     strategy:
       fail-fast: false
       matrix:
@@ -73,12 +75,12 @@ jobs:
             spark-hadoop: "spark-4.3.0-bin-hadoop3"
             examples: false
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Set up Java 17
-      uses: actions/setup-java@v5
+      uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: '17'
@@ -89,10 +91,6 @@ jobs:
         # google-java-format 1.13 does not run on JDK 17
         export JAVA_HOME=${JAVA_HOME_11_X64}
         mvn --no-transfer-progress spotless:check
-
-    - name: Download test data
-      run: |
-        git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
 
     - name: Install GraphAr Java SDK from this branch
       # The Spark library depends on graphar-info/graphar-core of the same
@@ -138,11 +136,12 @@ jobs:
         mvn jacoco:report --no-transfer-progress -P ${{ matrix.mvn-profile }}
         
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         flags: spark
         files: "./maven-projects/spark/graphar/target/site/jacoco/jacoco.xml"
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     - name: Run Neo4j2GraphAr example
       if: ${{ matrix.examples }}

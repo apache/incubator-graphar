@@ -27,13 +27,12 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>graphar-root</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>spark</artifactId>
     <packaging>pom</packaging>
-    <version>${graphar.version}</version>
 
     <!--
       GraphAr supports the Spark release lines that Apache Spark maintains

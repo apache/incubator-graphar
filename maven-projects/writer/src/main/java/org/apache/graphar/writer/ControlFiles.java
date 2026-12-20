@@ -26,7 +26,7 @@ import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.storage.PositionOutput;
 import org.apache.graphar.storage.Storage;
 
-/** Writes the fixed-width little-endian INT64 control files prescribed by GraphAr. */
+/** Writes GraphAr control files encoded by {@link ControlFileCodec}. */
 final class ControlFiles {
     private final Storage storage;
     private final URI datasetRoot;
