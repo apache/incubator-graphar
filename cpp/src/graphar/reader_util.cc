@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <map>
 
 #ifdef ARROW_ORC
 #include "arrow/adapters/orc/adapter.h"
@@ -31,6 +32,7 @@
 
 #include "graphar/expression.h"
 #include "graphar/filesystem.h"
+#include "graphar/general_params.h"
 #include "graphar/graph_info.h"
 #include "graphar/reader_util.h"
 #include "graphar/types.h"
@@ -67,6 +69,270 @@ Result<std::shared_ptr<arrow::Int64Array>> ReadOffsetArray(
                       util::CombineChunkedArray(
                           offset_column->Slice(offset_in_file, num_offsets)));
   return std::static_pointer_cast<arrow::Int64Array>(combined);
+}
+
+Result<std::shared_ptr<arrow::Int64Array>> ReadNeighborArray(
+    const std::shared_ptr<FileSystem>& fs, const std::string& path,
+    FileType file_type, const std::string& column_name, IdType row_begin,
+    IdType row_end) noexcept {
+  std::shared_ptr<arrow::ChunkedArray> neighbor_column;
+  if (file_type == FileType::PARQUET) {
+    GAR_ASSIGN_OR_RAISE(
+        auto table, fs->ReadFileToTable(path, file_type,
+                                        std::vector<std::string>{column_name}));
+    if (table->num_columns() != 1) {
+      return Status::Invalid("The adjacency list file ", path,
+                             " has no column ", column_name, ".");
+    }
+    neighbor_column = table->column(0);
+  } else {
+    GAR_ASSIGN_OR_RAISE(auto table, fs->ReadFileToTable(path, file_type));
+    neighbor_column = table->GetColumnByName(column_name);
+    if (neighbor_column == nullptr) {
+      return Status::Invalid("The adjacency list file ", path,
+                             " has no column ", column_name, ".");
+    }
+  }
+  if (neighbor_column->type()->id() != arrow::Type::INT64) {
+    return Status::TypeError("The column ", column_name, " of ", path,
+                             " must be int64, but got ",
+                             neighbor_column->type()->ToString());
+  }
+  if (row_begin < 0 || row_end < row_begin ||
+      row_end > neighbor_column->length()) {
+    return Status::IndexError("The adjacency list file ", path, " has ",
+                              neighbor_column->length(), " rows, but rows [",
+                              row_begin, ", ", row_end, ") are requested.");
+  }
+  // The column may consist of several chunks (e.g., a Parquet file with
+  // several row groups) and the requested rows may lie in different chunks.
+  GAR_ASSIGN_OR_RAISE(auto combined,
+                      util::CombineChunkedArray(neighbor_column->Slice(
+                          row_begin, row_end - row_begin)));
+  return std::static_pointer_cast<arrow::Int64Array>(combined);
+}
+
+struct NeighborRequest {
+  IdType begin;
+  IdType end;
+  const std::vector<size_t>* positions;
+};
+
+// The resolved payload files and parameters shared by the helpers below.
+struct NeighborReadContext {
+  std::shared_ptr<EdgeInfo> edge_info;
+  std::shared_ptr<FileSystem> fs;
+  std::string out_prefix;
+  AdjListType adj_list_type;
+  FileType file_type;
+  std::string neighbor_column;
+  IdType vertex_chunk_size;
+  IdType edge_chunk_size;
+};
+
+Status ValidateOrderedAdjListType(AdjListType adj_list_type) noexcept {
+  if (adj_list_type != AdjListType::ordered_by_source &&
+      adj_list_type != AdjListType::ordered_by_dest) {
+    return Status::Invalid(
+        "The adj list type has to be ordered_by_source or ordered_by_dest, but "
+        "got ",
+        std::string(AdjListTypeToString(adj_list_type)));
+  }
+  return Status::OK();
+}
+
+// Resolves the payload files of the requested layout and checks every vertex
+// id against the vertex count, so no offset or adjacency chunk is read for an
+// invalid request.
+Result<NeighborReadContext> MakeNeighborReadContext(
+    const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
+    AdjListType adj_list_type, const std::vector<IdType>& vids) noexcept {
+  if (edge_info == nullptr) {
+    return Status::Invalid("The edge info is null.");
+  }
+  if (!edge_info->HasAdjacentListType(adj_list_type)) {
+    return Status::KeyError(
+        "The adjacent list type ", AdjListTypeToString(adj_list_type),
+        " doesn't exist in edge ", edge_info->GetEdgeType(), ".");
+  }
+  auto adjacent_list = edge_info->GetAdjacentList(adj_list_type);
+  if (adjacent_list == nullptr) {
+    return Status::Invalid("The adjacent list is not set for adj list type ",
+                           std::string(AdjListTypeToString(adj_list_type)));
+  }
+  IdType vertex_chunk_size = adj_list_type == AdjListType::ordered_by_source
+                                 ? edge_info->GetSrcChunkSize()
+                                 : edge_info->GetDstChunkSize();
+  if (vertex_chunk_size <= 0) {
+    return Status::Invalid(
+        "Invalid vertex chunk size ", vertex_chunk_size, " for adj list type ",
+        std::string(AdjListTypeToString(adj_list_type)), ".");
+  }
+  IdType edge_chunk_size = edge_info->GetChunkSize();
+  if (edge_chunk_size <= 0) {
+    return Status::Invalid("Invalid edge chunk size ", edge_chunk_size,
+                           " for edge ", edge_info->GetEdgeType(), ".");
+  }
+
+  std::string out_prefix;
+  GAR_ASSIGN_OR_RAISE(auto fs, FileSystemFromUriOrPath(prefix, &out_prefix));
+  GAR_ASSIGN_OR_RAISE(auto vertex_num_file_suffix,
+                      edge_info->GetVerticesNumFilePath(adj_list_type));
+  std::string vertex_num_file_path = out_prefix + vertex_num_file_suffix;
+  GAR_ASSIGN_OR_RAISE(auto vertex_num,
+                      fs->ReadFileToValue<IdType>(vertex_num_file_path));
+  if (vertex_num < 0) {
+    return Status::Invalid("Invalid vertex count ", vertex_num, " in ",
+                           vertex_num_file_path, ".");
+  }
+  // Check every requested vertex before any offset or adjacency chunk is
+  // read.
+  for (auto vid : vids) {
+    if (vid >= vertex_num) {
+      return Status::IndexError(
+          "The vertex id ", vid, " exceeds the vertex count ", vertex_num,
+          " of edge ", edge_info->GetEdgeType(), " of adj list type ",
+          AdjListTypeToString(adj_list_type), ".");
+    }
+  }
+  return NeighborReadContext{edge_info,
+                             fs,
+                             out_prefix,
+                             adj_list_type,
+                             adjacent_list->GetFileType(),
+                             adj_list_type == AdjListType::ordered_by_source
+                                 ? GeneralParams::kDstIndexCol
+                                 : GeneralParams::kSrcIndexCol,
+                             vertex_chunk_size,
+                             edge_chunk_size};
+}
+
+// Reads the offsets bounding the requested vertices of one vertex chunk in a
+// single read, and returns one request per vertex with a non-empty neighbor
+// range. The neighbor vectors of the requested positions are reserved here.
+Result<std::vector<NeighborRequest>> ReadChunkRequests(
+    const NeighborReadContext& ctx, IdType vertex_chunk_index,
+    const std::vector<std::pair<IdType, const std::vector<size_t>*>>&
+        chunk_vids,
+    std::vector<std::vector<IdType>>* neighbors) noexcept {
+  IdType chunk_start = vertex_chunk_index * ctx.vertex_chunk_size;
+  IdType first_vid = chunk_vids.front().first;
+  IdType last_vid = chunk_vids.back().first;
+
+  // Rows [first_vid, last_vid] bound all the requested vertices of this
+  // chunk, i.e. last_vid - first_vid + 2 offsets.
+  GAR_ASSIGN_OR_RAISE(auto offset_file_path,
+                      ctx.edge_info->GetAdjListOffsetFilePath(
+                          vertex_chunk_index, ctx.adj_list_type));
+  std::string offset_path = ctx.out_prefix + offset_file_path;
+  GAR_ASSIGN_OR_RAISE(
+      auto offsets,
+      ReadOffsetArray(ctx.fs, offset_path, ctx.file_type,
+                      first_vid - chunk_start, last_vid - first_vid + 2));
+
+  std::vector<NeighborRequest> requests;
+  requests.reserve(chunk_vids.size());
+  for (const auto& item : chunk_vids) {
+    IdType vid = item.first;
+    IdType row = vid - first_vid;
+    IdType begin = offsets->Value(row);
+    IdType end = offsets->Value(row + 1);
+    if (begin < 0 || end < begin) {
+      return Status::Invalid("The offsets decrease at vertex ", vid,
+                             " in offset file ", offset_path, ".");
+    }
+    if (begin == end) {
+      continue;
+    }
+    for (size_t pos : *item.second) {
+      (*neighbors)[pos].reserve(static_cast<size_t>(end - begin));
+    }
+    requests.push_back({begin, end, item.second});
+  }
+  return requests;
+}
+
+// Reads the adjacency chunks of a run of requested vertices whose neighbor
+// ranges are contiguous, and hands every row to the member it belongs to.
+Status ReadNeighborRun(const NeighborReadContext& ctx,
+                       IdType vertex_chunk_index,
+                       const std::vector<NeighborRequest>& run,
+                       std::vector<std::vector<IdType>>* neighbors) noexcept {
+  if (run.empty()) {
+    return Status::OK();
+  }
+  IdType run_begin = run.front().begin;
+  IdType run_end = run.back().end;
+  IdType first_edge_chunk = run_begin / ctx.edge_chunk_size;
+  IdType last_edge_chunk = (run_end - 1) / ctx.edge_chunk_size;
+  size_t member = 0;
+  IdType remaining = run.front().end - run.front().begin;
+  for (IdType edge_chunk_index = first_edge_chunk;
+       edge_chunk_index <= last_edge_chunk; ++edge_chunk_index) {
+    IdType chunk_offset = edge_chunk_index * ctx.edge_chunk_size;
+    IdType row_begin = run_begin > chunk_offset ? run_begin - chunk_offset : 0;
+    IdType row_end = std::min(run_end - chunk_offset, ctx.edge_chunk_size);
+    GAR_ASSIGN_OR_RAISE(
+        auto chunk_file_path,
+        ctx.edge_info->GetAdjListFilePath(vertex_chunk_index, edge_chunk_index,
+                                          ctx.adj_list_type));
+    std::string path = ctx.out_prefix + chunk_file_path;
+    GAR_ASSIGN_OR_RAISE(
+        auto chunk_neighbors,
+        ReadNeighborArray(ctx.fs, path, ctx.file_type, ctx.neighbor_column,
+                          row_begin, row_end));
+    for (IdType i = 0; i < chunk_neighbors->length(); ++i) {
+      while (remaining == 0 && member + 1 < run.size()) {
+        ++member;
+        remaining = run[member].end - run[member].begin;
+      }
+      if (remaining == 0) {
+        return Status::Invalid("The adjacency chunks of vertex chunk ",
+                               vertex_chunk_index,
+                               " have more rows than the offsets allow.");
+      }
+      if (chunk_neighbors->IsNull(i)) {
+        return Status::Invalid("The column ", ctx.neighbor_column, " of ", path,
+                               " has a null value at row ", row_begin + i, ".");
+      }
+      IdType neighbor = chunk_neighbors->Value(i);
+      if (neighbor < 0) {
+        return Status::Invalid("Invalid neighbor id ", neighbor,
+                               " in adjacency list file ", path, ".");
+      }
+      for (size_t pos : *run[member].positions) {
+        (*neighbors)[pos].push_back(neighbor);
+      }
+      --remaining;
+    }
+  }
+  if (remaining != 0 || member + 1 != run.size()) {
+    return Status::Invalid("The adjacency chunks of vertex chunk ",
+                           vertex_chunk_index,
+                           " have fewer rows than the offsets require.");
+  }
+  return Status::OK();
+}
+
+// Reads the neighbor ranges of all the requested vertices of one vertex
+// chunk: contiguous ranges are merged into runs and each run is read once.
+Status ReadChunkNeighbors(
+    const NeighborReadContext& ctx, IdType vertex_chunk_index,
+    const std::vector<std::pair<IdType, const std::vector<size_t>*>>&
+        chunk_vids,
+    std::vector<std::vector<IdType>>* neighbors) noexcept {
+  GAR_ASSIGN_OR_RAISE(auto requests, ReadChunkRequests(ctx, vertex_chunk_index,
+                                                       chunk_vids, neighbors));
+  std::vector<NeighborRequest> run;
+  for (const auto& request : requests) {
+    if (!run.empty() && request.begin != run.back().end) {
+      GAR_RETURN_NOT_OK(
+          ReadNeighborRun(ctx, vertex_chunk_index, run, neighbors));
+      run.clear();
+    }
+    run.push_back(request);
+  }
+  return ReadNeighborRun(ctx, vertex_chunk_index, run, neighbors);
 }
 
 }  // namespace
@@ -167,13 +433,7 @@ Result<std::pair<IdType, IdType>> GetAdjListOffsetOfVertex(
 Result<std::vector<IdType>> GetVertexDegrees(
     const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
     AdjListType adj_list_type, IdType begin, IdType end) noexcept {
-  if (adj_list_type != AdjListType::ordered_by_source &&
-      adj_list_type != AdjListType::ordered_by_dest) {
-    return Status::Invalid(
-        "The adj list type has to be ordered_by_source or ordered_by_dest, but "
-        "got ",
-        std::string(AdjListTypeToString(adj_list_type)));
-  }
+  GAR_RETURN_NOT_OK(ValidateOrderedAdjListType(adj_list_type));
   if (begin < 0 || end < begin) {
     return Status::Invalid("Invalid vertex range [", begin, ", ", end, ").");
   }
@@ -243,6 +503,54 @@ Result<std::vector<IdType>> GetVertexDegrees(
     vertex = chunk_end;
   }
   return degrees;
+}
+
+/**
+ * @brief Get the neighbors of the given vertices in one call.
+ *
+ * @param edge_info edge info
+ * @param prefix prefix of the payload files
+ * @param adj_list_type adj list type, must be ordered_by_source or
+ *        ordered_by_dest
+ * @param vids the vertex ids to get the neighbors of
+ *
+ * @return the neighbors of each vertex in vids, indexed like vids
+ */
+Result<std::vector<std::vector<IdType>>> GetVertexNeighbors(
+    const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
+    AdjListType adj_list_type, const std::vector<IdType>& vids) noexcept {
+  GAR_RETURN_NOT_OK(ValidateOrderedAdjListType(adj_list_type));
+  for (auto vid : vids) {
+    if (vid < 0) {
+      return Status::Invalid("Invalid vertex id ", vid, ".");
+    }
+  }
+  std::vector<std::vector<IdType>> neighbors(vids.size());
+  if (vids.empty()) {
+    return neighbors;
+  }
+  GAR_ASSIGN_OR_RAISE(auto ctx, MakeNeighborReadContext(edge_info, prefix,
+                                                        adj_list_type, vids));
+
+  // Map each distinct vertex id to all its positions in the request, in
+  // ascending vertex id order.
+  std::map<IdType, std::vector<size_t>> positions;
+  for (size_t i = 0; i < vids.size(); ++i) {
+    positions[vids[i]].push_back(i);
+  }
+  auto it = positions.begin();
+  while (it != positions.end()) {
+    IdType vertex_chunk_index = it->first / ctx.vertex_chunk_size;
+    std::vector<std::pair<IdType, const std::vector<size_t>*>> chunk_vids;
+    while (it != positions.end() &&
+           it->first / ctx.vertex_chunk_size == vertex_chunk_index) {
+      chunk_vids.emplace_back(it->first, &it->second);
+      ++it;
+    }
+    GAR_RETURN_NOT_OK(
+        ReadChunkNeighbors(ctx, vertex_chunk_index, chunk_vids, &neighbors));
+  }
+  return neighbors;
 }
 
 Result<IdType> GetVertexChunkNum(
