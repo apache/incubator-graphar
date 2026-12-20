@@ -22,10 +22,8 @@ package org.apache.graphar
 import org.apache.hadoop.fs.Path
 import org.apache.spark.sql.SparkSession
 import org.yaml.snakeyaml.{DumperOptions, Yaml}
-import org.yaml.snakeyaml.constructor.Constructor
 
 import scala.beans.BeanProperty
-import org.yaml.snakeyaml.LoaderOptions
 
 /** Edge info is a class to store the edge meta information. */
 class EdgeInfo() {
@@ -633,7 +631,11 @@ object EdgeInfo {
     val path = new Path(edgeInfoPath)
     val fs = path.getFileSystem(spark.sparkContext.hadoopConfiguration)
     val input = fs.open(path)
-    val yaml = new Yaml(new Constructor(classOf[EdgeInfo], new LoaderOptions()))
-    return yaml.load(input).asInstanceOf[EdgeInfo]
+    val yaml = MetadataYaml.loader(classOf[EdgeInfo])
+    val edge_info = yaml.load(input).asInstanceOf[EdgeInfo]
+    MetadataYaml.requireField(edge_info.getSrc_type, "src_type", "Edge")
+    MetadataYaml.requireField(edge_info.getEdge_type, "edge_type", "Edge")
+    MetadataYaml.requireField(edge_info.getDst_type, "dst_type", "Edge")
+    return edge_info
   }
 }

@@ -114,26 +114,43 @@ After building, you can run the unit tests with:
 
 ```bash
 git submodule update --init --recursive  # download the testing data
-GAR_TEST_DATA=${PWD}/testing ctest
+cd build_debug
+GAR_TEST_DATA=${PWD}/../../testing ctest
 ```
 
 Build with examples, you should build the project with `BUILD_EXAMPLES` option(examples are built by default with presets), then run:
 
 ```bash
-GAR_TEST_DATA=${PWD}/testing ./bgl_example  # run the BGL example
+GAR_TEST_DATA=${PWD}/../../testing ./examples/bgl_example  # run the BGL example
 ```
 
 Build with benchmarks, you should build the project with `BUILD_BENCHMARKS` option(benchmarks are built by default with presets), then run:
 
 ```bash
-GAR_TEST_DATA=${PWD}/testing ./graph_info_benchmark  # run the graph info benchmark
+GAR_TEST_DATA=${PWD}/../../testing ./benchmarks/graph_info_benchmark  # run the graph info benchmark
 ```
 
 Extra Build Options:
 
 1. `-DGRAPHAR_BUILD_STATIC=ON`: Build GraphAr as static libraries.
 2. `-DUSE_STATIC_ARROW=ON`: Link arrow static library to build GraphAr. If set this option, the option `GRAPHAR_BUILD_STATIC=ON` will be set.
-3. `-DGRAPHAR_ENABLE_SANITIZER=ON|OFF`: Enable AddressSanitizer for Debug builds only (default: `ON`).
+3. `-DGRAPHAR_ENABLE_SANITIZER=ON|OFF`: Enable AddressSanitizer for Debug builds only (default: `ON` for a top-level build, `OFF` when used as a subproject).
+4. `-DGRAPHAR_ENABLE_WERROR=ON|OFF`: Treat compiler warnings as errors (default: `ON` for a top-level build, `OFF` when used as a subproject).
+5. `-DGRAPHAR_INSTALL=ON|OFF`: Generate install rules (default: `ON` for a top-level build, `OFF` when used as a subproject).
+
+### Using GraphAr as a subproject
+GraphAr can be embedded into another CMake project with `add_subdirectory()`. In that case it does not
+touch `CMAKE_BUILD_TYPE`, does not enable `-Werror`/ASan or install rules by default, and the `graphar`
+target carries its usage requirements (include directories, C++ standard, Arrow dependencies), so
+linking against it is enough:
+
+```cmake
+add_subdirectory(path/to/graphar/cpp graphar)
+target_link_libraries(my_target PRIVATE graphar)
+```
+
+With `-DGRAPHAR_BUILD_STATIC=ON` the static library is built with position independent code, so it can
+be linked into a shared library or a language extension module.
 
 ### Building with Arrow from source
 In case you want to build GraphAr as single static library including all dependencies, we include a [apache-arrow.cmake](cmake/apache-arrow.cmake) file that allows you to build Arrow and its dependencies from source and link it statically. To do this, you can follow the steps below:

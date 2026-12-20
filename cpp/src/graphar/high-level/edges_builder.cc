@@ -46,10 +46,12 @@ Status EdgesBuilder::Dump() {
       IdType vertex_chunk_index = chunk_edges.first;
       // sort the edges
       if (adj_list_type_ == AdjListType::ordered_by_source) {
-        sort(chunk_edges.second.begin(), chunk_edges.second.end(), cmp_src);
+        std::stable_sort(chunk_edges.second.begin(), chunk_edges.second.end(),
+                         cmp_src);
       }
       if (adj_list_type_ == AdjListType::ordered_by_dest) {
-        sort(chunk_edges.second.begin(), chunk_edges.second.end(), cmp_dst);
+        std::stable_sort(chunk_edges.second.begin(), chunk_edges.second.end(),
+                         cmp_dst);
       }
       // construct and write offset chunk
       GAR_ASSIGN_OR_RAISE(

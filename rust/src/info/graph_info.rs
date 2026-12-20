@@ -522,10 +522,10 @@ mod tests {
         assert!(dumped.contains("name: my_graph"), "dumped={dumped:?}");
         assert!(dumped.contains("prefix: graph/"), "dumped={dumped:?}");
         assert!(
-            dumped.contains("person_knows_person.edge.yaml"),
+            dumped.contains("person_knows_person.edge.yml"),
             "dumped={dumped:?}"
         );
-        assert!(dumped.contains("person.vertex.yaml"), "dumped={dumped:?}");
+        assert!(dumped.contains("person.vertex.yml"), "dumped={dumped:?}");
 
         let dir = tempdir().unwrap();
         let graph_path = dir.path().join("my_graph.graph.yaml");
@@ -533,12 +533,12 @@ mod tests {
         graph_info
             .vertex_info("person")
             .unwrap()
-            .save(dir.path().join("person.vertex.yaml"))
+            .save(dir.path().join("person.vertex.yml"))
             .unwrap();
         graph_info
             .edge_info("person", "knows", "person")
             .unwrap()
-            .save(dir.path().join("person_knows_person.edge.yaml"))
+            .save(dir.path().join("person_knows_person.edge.yml"))
             .unwrap();
 
         let loaded = GraphInfo::load(&graph_path).unwrap();

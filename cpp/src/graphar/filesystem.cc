@@ -95,27 +95,6 @@ static Status CastToLargeOffsetArray(
 namespace graphar {
 namespace ds = arrow::dataset;
 
-namespace {
-Status EnsureDatasetScannerInitialized() {
-  static bool initialized = false;
-  static Status init_status = Status::OK();
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    auto st = arrow::compute::Initialize();
-    if (!st.ok()) {
-      init_status = Status::ArrowError(st.ToString());
-    } else {
-      arrow::dataset::internal::Initialize();
-    }
-#else
-    arrow::dataset::internal::Initialize();
-#endif
-    initialized = true;
-  }
-  return init_status;
-}
-}  // namespace
-
 std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
     const FileType type) const {
   switch (type) {
@@ -136,16 +115,31 @@ std::shared_ptr<ds::FileFormat> FileSystem::GetFileFormat(
 
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
-    const std::vector<int>& column_indices) const noexcept {
-  GAR_RETURN_NOT_OK(EnsureDatasetScannerInitialized());
-  parquet::arrow::FileReaderBuilder builder;
-  auto open_file_status = builder.OpenFile(path);
-  if (!open_file_status.ok()) {
-    return Status::Invalid("Failed to open file: ", path, " - ",
-                           open_file_status.ToString());
+    const std::vector<std::string>& column_names) const noexcept {
+  if (file_type != FileType::PARQUET) {
+    return Status::Invalid("Reading columns by name supports Parquet only: ",
+                           path);
   }
+  GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto input,
+                                       arrow_fs_->OpenInputFile(path));
+  parquet::arrow::FileReaderBuilder builder;
+  RETURN_NOT_ARROW_OK(builder.Open(input));
   builder.memory_pool(arrow::default_memory_pool());
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto reader, builder.Build());
+  const auto* file_schema = reader->parquet_reader()->metadata()->schema();
+  std::vector<int> column_indices;
+  for (const auto& name : column_names) {
+    const size_t selected = column_indices.size();
+    for (int i = 0; i < file_schema->num_columns(); ++i) {
+      if (file_schema->GetColumnRoot(i)->name() == name) {
+        column_indices.push_back(i);
+      }
+    }
+    if (column_indices.size() == selected) {
+      return Status::Invalid("Column ", name, " does not exist in file ", path);
+    }
+  }
 #if defined(ARROW_VERSION) && ARROW_VERSION < 24000000
   std::shared_ptr<arrow::Table> table;
   if (column_indices.empty()) {
@@ -168,7 +162,7 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
     const util::FilterOptions& options) const noexcept {
-  GAR_RETURN_NOT_OK(EnsureDatasetScannerInitialized());
+  GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
       auto factory, arrow::dataset::FileSystemDatasetFactory::Make(
@@ -234,7 +228,10 @@ Result<T> FileSystem::ReadFileToValue(const std::string& path) const noexcept {
                                        arrow_fs_->OpenInputStream(path));
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto bytes,
                                        input->Read(sizeof(T), &ret));
-  ARROW_UNUSED(bytes);
+  if (bytes != static_cast<int64_t>(sizeof(T))) {
+    return Status::IOError("Failed to read ", sizeof(T), " bytes from file '",
+                           path, "': only ", bytes, " bytes were read");
+  }
   return ret;
 }
 
@@ -314,6 +311,9 @@ Status FileSystem::WriteTableToFile(
     return Status::Invalid(
         "Unsupported file type: ", FileTypeToString(file_type), " for wrting.");
   }
+  // close the stream explicitly to surface errors, e.g., the completion of a
+  // multipart upload on object stores, which the destructor would swallow
+  RETURN_NOT_ARROW_OK(output_stream->Close());
   return Status::OK();
 }
 
@@ -332,6 +332,7 @@ Status FileSystem::WriteLabelTableToFile(
   RETURN_NOT_ARROW_OK(parquet::arrow::WriteTable(
       *table, arrow::default_memory_pool(), output_stream, row_group_size,
       builder.build(), parquet::default_arrow_writer_properties()));
+  RETURN_NOT_ARROW_OK(output_stream->Close());
   return Status::OK();
 }
 

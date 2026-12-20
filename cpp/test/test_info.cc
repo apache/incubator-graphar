@@ -73,6 +73,23 @@ TEST_CASE_METHOD(GlobalFixture, "Property") {
   REQUIRE(p0.is_nullable == false);
   REQUIRE(p1.is_primary == false);
   REQUIRE(p1.is_nullable == true);
+
+  SECTION("Equality compares data types by value") {
+    Property list0("l", list(int64()), false);
+    Property list1("l", list(int64()), false);
+    REQUIRE(list0.type.get() != list1.type.get());
+    REQUIRE(list0 == list1);
+    REQUIRE(PropertyGroup({list0}, FileType::PARQUET) ==
+            PropertyGroup({list1}, FileType::PARQUET));
+
+    Property list_of_int32("l", list(int32()), false);
+    REQUIRE(!(list0 == list_of_int32));
+
+    Property untyped0("u", nullptr, false);
+    Property untyped1("u", nullptr, false);
+    REQUIRE(untyped0 == untyped1);
+    REQUIRE(!(untyped0 == Property("u", int64(), false)));
+  }
 }
 
 TEST_CASE_METHOD(GlobalFixture, "PropertyGroup") {
@@ -700,7 +717,7 @@ TEST_CASE_METHOD(GlobalFixture, "GraphInfo") {
     auto dump_result = graph_info->Dump();
     REQUIRE(dump_result.status().ok());
     std::string expected = R"(edges: 
-  - person_knows_person.edge.yaml
+  - person_knows_person.edge.yml
 extra_info: 
   - key: category
     value: test graph
@@ -708,7 +725,7 @@ name: test_graph
 prefix: test_graph/
 version: gar/v1
 vertices: 
-  - test_vertex.vertex.yaml
+  - test_vertex.vertex.yml
 )";
     REQUIRE(dump_result.value() == expected);
     auto graph_info_empty_version =
@@ -922,6 +939,70 @@ version: gar/v1
     REQUIRE(maybe_edge_info.has_error());
     REQUIRE(maybe_edge_info.status().code() == StatusCode::kYamlError);
     std::cout << maybe_edge_info.status().message() << std::endl;
+  }
+
+  SECTION("VertexInfo::Load with unsupported data type") {
+    std::string yaml = R"(type: person
+chunk_size: 100
+prefix: vertex/person/
+property_groups:
+  - file_type: parquet
+    properties:
+      - name: id
+        data_type: int64
+        is_primary: true
+        is_nullable: false
+      - name: dates
+        data_type: list<date>
+        is_primary: false
+        is_nullable: true
+version: gar/v1
+)";
+    auto maybe_vertex_info = VertexInfo::Load(yaml);
+    REQUIRE(maybe_vertex_info.has_error());
+    REQUIRE(maybe_vertex_info.status().code() == StatusCode::kInvalid);
+  }
+
+  SECTION("VertexInfo::Load with unsupported file type") {
+    std::string yaml = R"(type: person
+chunk_size: 100
+property_groups:
+  - file_type: xlsx
+    properties:
+      - name: id
+        data_type: int64
+        is_primary: true
+version: gar/v1
+)";
+    auto maybe_vertex_info = VertexInfo::Load(yaml);
+    REQUIRE(maybe_vertex_info.has_error());
+    REQUIRE(maybe_vertex_info.status().code() == StatusCode::kInvalid);
+  }
+
+  SECTION("EdgeInfo::Load with unsupported data type") {
+    std::string yaml = R"(src_type: person
+edge_type: knows
+dst_type: person
+chunk_size: 1024
+src_chunk_size: 100
+dst_chunk_size: 100
+directed: false
+adj_lists:
+  - ordered: false
+    aligned_by: src
+    file_type: parquet
+property_groups:
+  - file_type: parquet
+    properties:
+      - name: creationDate
+        data_type: list<date>
+        is_primary: false
+        is_nullable: true
+version: gar/v1
+)";
+    auto maybe_edge_info = EdgeInfo::Load(yaml);
+    REQUIRE(maybe_edge_info.has_error());
+    REQUIRE(maybe_edge_info.status().code() == StatusCode::kInvalid);
   }
 
   SECTION("GraphInfo::Load") {

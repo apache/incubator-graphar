@@ -170,6 +170,20 @@ using FloatArray = Array<float>;
 using DoubleArray = Array<double>;
 using StringArray = Array<std::string_view>;
 
+/**
+ * @brief Initialize Arrow compute kernels exactly once (thread-safe).
+ *
+ * The result of the first initialization is cached and returned on all
+ * subsequent calls.
+ */
+Status EnsureComputeInitialized();
+
+/**
+ * @brief Initialize Arrow compute kernels and Arrow Dataset internals exactly
+ * once (thread-safe).
+ */
+Status EnsureDatasetInitialized();
+
 }  // namespace graphar
 
 namespace graphar::util {
@@ -238,6 +252,31 @@ std::shared_ptr<arrow::Array> GetArrowArrayByChunkIndex(
 
 Result<const void*> GetArrowArrayData(
     std::shared_ptr<arrow::Array> const& array);
+
+/**
+ * @brief Get a single contiguous array holding all the values of a chunked
+ * array. If the chunked array has exactly one chunk, it is returned as is;
+ * otherwise all the chunks are concatenated (an empty array is returned when
+ * there are no chunks).
+ */
+Result<std::shared_ptr<arrow::Array>> CombineChunkedArray(
+    std::shared_ptr<arrow::ChunkedArray> const& chunked_array);
+
+/**
+ * @brief Get an array holding only the first value of a chunked array,
+ * skipping leading empty chunks. Returns an IndexError if the chunked array
+ * contains no values.
+ */
+Result<std::shared_ptr<arrow::Array>> GetFirstValueAsArray(
+    std::shared_ptr<arrow::ChunkedArray> const& chunked_array);
+
+/**
+ * @brief Return the directory part of a path, with the trailing slash.
+ *
+ * The query string of an S3 URI, such as "?endpoint_override=host", is kept
+ * after the directory. A path without a slash is returned unchanged.
+ */
+std::string PathToDirectory(const std::string& path);
 
 static std::string ConcatStringWithDelimiter(
     const std::vector<std::string>& str_vec, const std::string& delimiter) {

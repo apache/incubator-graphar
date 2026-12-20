@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -74,13 +75,7 @@ Result<std::shared_ptr<arrow::Schema>> LabelToSchema(
 Status GeneralCast(const std::shared_ptr<arrow::Array>& in,
                    const std::shared_ptr<arrow::DataType>& to_type,
                    std::shared_ptr<arrow::Array>* out) {
-  static bool initialized = false;
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    RETURN_NOT_ARROW_OK(arrow::compute::Initialize());
-#endif
-    initialized = true;
-  }
+  GAR_RETURN_NOT_OK(EnsureComputeInitialized());
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(*out,
                                        arrow::compute::Cast(*in, to_type));
   return Status::OK();
@@ -118,15 +113,10 @@ Status CastStringToLargeString(const std::shared_ptr<arrow::Array>& in,
 Status CastTableWithSchema(const std::shared_ptr<arrow::Table>& table,
                            const std::shared_ptr<arrow::Schema>& schema,
                            std::shared_ptr<arrow::Table>* out_table) {
-  static bool initialized = false;
-  if (!initialized) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-    RETURN_NOT_ARROW_OK(arrow::compute::Initialize());
-#endif
-    initialized = true;
-  }
+  GAR_RETURN_NOT_OK(EnsureComputeInitialized());
   if (table->schema()->Equals(*schema)) {
     *out_table = table;
+    return Status::OK();
   }
   std::vector<std::shared_ptr<arrow::Field>> fields;
   std::vector<std::shared_ptr<arrow::ChunkedArray>> columns;
@@ -136,26 +126,33 @@ Status CastTableWithSchema(const std::shared_ptr<arrow::Table>& table,
     auto field_name = table_field->name();
 
     auto schema_field = schema->GetFieldByName(field_name);
-    if (table_field->type()->Equals(schema_field->type())) {
+    // columns that are not described by the expected schema are kept as is
+    if (schema_field == nullptr ||
+        table_field->type()->Equals(schema_field->type())) {
       columns.push_back(column);
       fields.push_back(table_field);
       continue;
     }
     auto from_t = table_field->type();
     auto to_t = schema_field->type();
+    bool can_cast = arrow::compute::CanCast(*from_t, *to_t);
+    bool is_string_to_large_string =
+        from_t->Equals(arrow::utf8()) && to_t->Equals(arrow::large_utf8());
+    if (!can_cast && !is_string_to_large_string) {
+      return Status::TypeError("Cannot cast column '", field_name, "' from ",
+                               from_t->ToString(), " to ", to_t->ToString());
+    }
     std::vector<std::shared_ptr<arrow::Array>> chunks;
     // process cast for each chunk
     for (int64_t j = 0; j < column->num_chunks(); ++j) {
       auto chunk = column->chunk(j);
       std::shared_ptr<arrow::Array> out;
-      if (arrow::compute::CanCast(*from_t, *to_t)) {
+      if (can_cast) {
         GAR_RETURN_NOT_OK(GeneralCast(chunk, to_t, &out));
-        chunks.push_back(out);
-      } else if (from_t->Equals(arrow::utf8()) &&
-                 to_t->Equals(arrow::large_utf8())) {
+      } else {
         GAR_RETURN_NOT_OK(CastStringToLargeString(chunk, to_t, &out));
-        chunks.push_back(out);
       }
+      chunks.push_back(out);
     }
     fields.push_back(arrow::field(field_name, to_t));
     columns.push_back(std::make_shared<arrow::ChunkedArray>(chunks, to_t));
@@ -240,11 +237,13 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
 
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetChunkV2() {
+  if (property_group_->GetFileType() != FileType::PARQUET) {
+    return GetChunkV1();
+  }
   if (chunk_table_ == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
         vertex_info_->GetFilePath(property_group_, chunk_index_));
-    std::vector<int> column_indices = {};
     std::vector<std::string> property_names;
     if (!filter_options_.columns && !property_names_.empty()) {
       property_names = property_names_;
@@ -261,16 +260,14 @@ VertexPropertyArrowChunkReader::GetChunkV2() {
       }
     }
     for (const auto& col : property_names) {
-      auto field_index = schema_->GetFieldIndex(col);
-      if (field_index == -1) {
+      if (schema_->GetFieldIndex(col) == -1) {
         return Status::Invalid("Column ", col, " is not in select properties.");
       }
-      column_indices.push_back(field_index);
     }
     std::string path = prefix_ + chunk_file_path;
     GAR_ASSIGN_OR_RAISE(
         chunk_table_, fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                                           column_indices));
+                                           property_names));
     if (schema_ != nullptr && filter_options_.filter == nullptr) {
       GAR_RETURN_NOT_OK(
           CastTableWithSchema(chunk_table_, schema_, &chunk_table_));
@@ -842,9 +839,31 @@ AdjListOffsetArrowChunkReader::GetChunk() {
     std::string path = prefix_ + chunk_file_path;
     auto file_type = edge_info_->GetAdjacentList(adj_list_type_)->GetFileType();
     GAR_ASSIGN_OR_RAISE(chunk_table_, fs_->ReadFileToTable(path, file_type));
+    // The offset file may be read as several chunks (e.g., a Parquet file with
+    // several row groups), combine them once to return a contiguous array.
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(chunk_table_,
+                                         chunk_table_->CombineChunks());
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
-  return chunk_table_->Slice(row_offset)->column(0)->chunk(0);
+  return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));
+}
+
+Result<IdType> AdjListOffsetArrowChunkReader::GetDegree(
+    IdType id) const noexcept {
+  if (id == std::numeric_limits<IdType>::max()) {
+    return Status::IndexError("Internal vertex id ", id,
+                              " is out of range of edge ",
+                              edge_info_->GetEdgeType(), " of adj list type ",
+                              AdjListTypeToString(adj_list_type_), ".");
+  }
+  GAR_ASSIGN_OR_RAISE(auto degrees, GetDegrees(id, id + 1));
+  return degrees[0];
+}
+
+Result<std::vector<IdType>> AdjListOffsetArrowChunkReader::GetDegrees(
+    IdType begin, IdType end) const noexcept {
+  return util::GetVertexDegrees(edge_info_, prefix_, adj_list_type_, begin,
+                                end);
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {

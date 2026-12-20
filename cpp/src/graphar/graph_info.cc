@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <exception>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -28,6 +29,7 @@
 #include "graphar/graph_info.h"
 #include "graphar/result.h"
 #include "graphar/types.h"
+#include "graphar/util.h"
 #include "graphar/version_parser.h"
 #include "graphar/yaml.h"
 
@@ -101,7 +103,10 @@ std::string BuildPath(const std::vector<std::string>& paths) {
 }  // namespace
 
 bool operator==(const Property& lhs, const Property& rhs) {
-  return (lhs.name == rhs.name) && (lhs.type == rhs.type) &&
+  const bool same_type = (lhs.type == nullptr || rhs.type == nullptr)
+                             ? lhs.type == rhs.type
+                             : lhs.type->Equals(*rhs.type);
+  return (lhs.name == rhs.name) && same_type &&
          (lhs.is_primary == rhs.is_primary) &&
          (lhs.is_nullable == rhs.is_nullable) &&
          (lhs.cardinality == rhs.cardinality);
@@ -446,8 +451,9 @@ std::shared_ptr<VertexInfo> CreateVertexInfo(
                                       prefix, version);
 }
 
-Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
-    std::shared_ptr<Yaml> yaml) {
+namespace {
+Result<std::shared_ptr<VertexInfo>> LoadVertexInfoImpl(
+    const std::shared_ptr<Yaml>& yaml) {
   if (yaml == nullptr) {
     return Status::Invalid("yaml shared pointer is nullptr");
   }
@@ -506,6 +512,18 @@ Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
   }
   return std::make_shared<VertexInfo>(type, chunk_size, property_groups, labels,
                                       prefix, version);
+}
+}  // namespace
+
+Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(
+    std::shared_ptr<Yaml> yaml) {
+  // StringToFileType, DataType::TypeNameToDataType, etc. report errors by
+  // throwing; convert them into a Status at the Load boundary.
+  try {
+    return LoadVertexInfoImpl(yaml);
+  } catch (const std::exception& e) {
+    return Status::Invalid("Failed to load VertexInfo: ", e.what());
+  }
 }
 
 Result<std::shared_ptr<VertexInfo>> VertexInfo::Load(const std::string& input) {
@@ -952,7 +970,9 @@ std::shared_ptr<EdgeInfo> CreateEdgeInfo(
       directed, adjacent_lists, property_groups, prefix, version);
 }
 
-Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
+namespace {
+Result<std::shared_ptr<EdgeInfo>> LoadEdgeInfoImpl(
+    const std::shared_ptr<Yaml>& yaml) {
   if (yaml == nullptr) {
     return Status::Invalid("yaml shared pointer is nullptr.");
   }
@@ -1032,6 +1052,17 @@ Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
       src_type, edge_type, dst_type, chunk_size, src_chunk_size, dst_chunk_size,
       directed, adjacent_lists, property_groups, prefix, version);
 }
+}  // namespace
+
+Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(std::shared_ptr<Yaml> yaml) {
+  // StringToFileType, DataType::TypeNameToDataType, etc. report errors by
+  // throwing; convert them into a Status at the Load boundary.
+  try {
+    return LoadEdgeInfoImpl(yaml);
+  } catch (const std::exception& e) {
+    return Status::Invalid("Failed to load EdgeInfo: ", e.what());
+  }
+}
 
 Result<std::shared_ptr<EdgeInfo>> EdgeInfo::Load(const std::string& input) {
   GAR_ASSIGN_OR_RAISE(auto yaml, Yaml::Load(input));
@@ -1101,24 +1132,6 @@ Status EdgeInfo::Save(const std::string& path) const {
 }
 
 namespace {
-
-static std::string PathToDirectory(const std::string& path) {
-  if (path.rfind("s3://", 0) == 0) {
-    size_t t = path.find_last_of('?');
-    std::string prefix = path.substr(0, t);
-    std::string suffix = path.substr(t);
-    const size_t last_slash_idx = prefix.rfind('/');
-    if (std::string::npos != last_slash_idx) {
-      return prefix.substr(0, last_slash_idx + 1) + suffix;
-    }
-  } else {
-    const size_t last_slash_idx = path.rfind('/');
-    if (std::string::npos != last_slash_idx) {
-      return path.substr(0, last_slash_idx + 1);  // +1 to include the slash
-    }
-  }
-  return path;
-}
 
 static Result<std::shared_ptr<GraphInfo>> ConstructGraphInfo(
     std::shared_ptr<Yaml> graph_meta, const std::string& default_name,
@@ -1411,8 +1424,8 @@ Result<std::shared_ptr<GraphInfo>> GraphInfo::Load(const std::string& path) {
                       fs->ReadFileToValue<std::string>(no_url_path));
   GAR_ASSIGN_OR_RAISE(auto graph_meta, Yaml::Load(yaml_content));
   std::string default_name = "graph";
-  std::string default_prefix = PathToDirectory(path);
-  no_url_path = PathToDirectory(no_url_path);
+  std::string default_prefix = util::PathToDirectory(path);
+  no_url_path = util::PathToDirectory(no_url_path);
   return ConstructGraphInfo(graph_meta, default_name, default_prefix, fs,
                             no_url_path);
 }
@@ -1444,14 +1457,14 @@ Result<std::string> GraphInfo::Dump() const {
     for (const auto& vertex : GetVertexInfos()) {
       node["vertices"].PushBack();
       node["vertices"][node["vertices"].Size() - 1] =
-          vertex->GetType() + ".vertex.yaml";
+          vertex->GetType() + ".vertex.yml";
     }
     for (const auto& edge : GetEdgeInfos()) {
       node["edges"].PushBack();
       node["edges"][node["edges"].Size() - 1] =
           ConcatEdgeTriple(edge->GetSrcType(), edge->GetEdgeType(),
                            edge->GetDstType()) +
-          ".edge.yaml";
+          ".edge.yml";
     }
     if (impl_->labels_.size() > 0) {
       node["labels"];

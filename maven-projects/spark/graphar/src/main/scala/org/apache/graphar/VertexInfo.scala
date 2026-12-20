@@ -22,10 +22,8 @@ package org.apache.graphar
 import org.apache.hadoop.fs.Path
 import org.apache.spark.sql.SparkSession
 import org.yaml.snakeyaml.{DumperOptions, Yaml}
-import org.yaml.snakeyaml.constructor.Constructor
 
 import scala.beans.BeanProperty
-import org.yaml.snakeyaml.LoaderOptions
 
 import java.util
 
@@ -324,9 +322,9 @@ object VertexInfo {
     val path = new Path(vertexInfoPath)
     val fs = path.getFileSystem(spark.sparkContext.hadoopConfiguration)
     val input = fs.open(path)
-    val yaml = new Yaml(
-      new Constructor(classOf[VertexInfo], new LoaderOptions())
-    )
-    return yaml.load(input).asInstanceOf[VertexInfo]
+    val yaml = MetadataYaml.loader(classOf[VertexInfo])
+    val vertex_info = yaml.load(input).asInstanceOf[VertexInfo]
+    MetadataYaml.requireField(vertex_info.getType, "type", "Vertex")
+    return vertex_info
   }
 }

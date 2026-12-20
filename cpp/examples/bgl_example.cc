@@ -132,7 +132,8 @@ int main(int argc, char* argv[]) {
 
   // method 2 for writing results: extend the original vertex info and write
   // results using writer extend the vertex_info
-  auto vertex_info = graph_info->GetVertexInfo(vertex_type);
+  auto vertex_info = graph_info->GetVertexInfo(type);
+  ASSERT(vertex_info != nullptr);
   auto maybe_extend_info = vertex_info->AddPropertyGroup(group);
   ASSERT(maybe_extend_info.status().ok());
   auto extend_info = maybe_extend_info.value();
