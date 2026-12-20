@@ -350,6 +350,14 @@ class EdgeChunkWriter {
   }
 
   /**
+   * @brief Set the number of vertices. Then the last offset chunk has one
+   * offset per vertex + 1, not one per vertex of a whole vertex chunk.
+   *
+   * @param vertices_num The number of vertices, -1 if not known.
+   */
+  void SetVerticesNum(IdType vertices_num) { vertices_num_ = vertices_num; }
+
+  /**
    * @brief Get the validate level.
    *
    * @return The validate level of this writer.
@@ -747,6 +755,7 @@ class EdgeChunkWriter {
   std::shared_ptr<EdgeInfo> edge_info_;
   IdType vertex_chunk_size_;
   IdType chunk_size_;
+  IdType vertices_num_ = -1;
   AdjListType adj_list_type_;
   std::string prefix_;
   std::shared_ptr<FileSystem> fs_;

@@ -306,6 +306,32 @@ TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriter") {
   auto edge_info_csv = EdgeInfo::Load(edge_meta_csv).value();
   auto adj_list_type = AdjListType::ordered_by_source;
 
+  SECTION("TestEdgeChunkWriterLastOffsetChunk") {
+    auto writer =
+        EdgeChunkWriter::Make(edge_info_csv, "/tmp/last_offset/", adj_list_type)
+            .value();
+    writer->SetVerticesNum(903);
+    // vertex chunk 9 holds the vertices 900 to 902
+    REQUIRE(writer->SortAndWriteAdjListTable(table, 9, 0).ok());
+    auto fs =
+        arrow::fs::FileSystemFromUriOrPath("/tmp/last_offset/").ValueOrDie();
+    auto input =
+        fs->OpenInputStream(
+              "/tmp/last_offset/edge/person_knows_person/ordered_by_source/"
+              "offset/chunk9")
+            .ValueOrDie();
+    auto parse_options = arrow::csv::ParseOptions::Defaults();
+    parse_options.delimiter = '|';
+    auto offsets = arrow::csv::TableReader::Make(
+                       arrow::io::default_io_context(), input,
+                       arrow::csv::ReadOptions::Defaults(), parse_options,
+                       arrow::csv::ConvertOptions::Defaults())
+                       .ValueOrDie()
+                       ->Read()
+                       .ValueOrDie();
+    REQUIRE(offsets->num_rows() == 4);
+  }
+
   SECTION("TestEdgeChunkWriterWithoutOption") {
     auto maybe_writer =
         EdgeChunkWriter::Make(edge_info_csv, "/tmp/", adj_list_type);
