@@ -46,11 +46,13 @@ import org.apache.orc.TypeDescription;
  * dropping any precision finer than a millisecond. Every ORC column may hold nulls, so every field
  * read from ORC is nullable.
  *
- * <p>A timestamp is stored as whole seconds rounded toward zero plus a fraction that carries the
- * sign of the instant, as Arrow's ORC writer stores it. ORC's own convention of a non-negative
- * fraction cannot hold an instant in the second before the epoch: it reads -1 ms back as +999 ms.
- * Dates and timestamps are proleptic Gregorian counts written without a calendar flag, as GraphAr
- * C++ and Spark write them.
+ * <p>A timestamp is stored as ORC Java stores it, whole seconds plus a non-negative fraction, which
+ * ORC Java, Spark and Arrow all read back. The one exception is an instant in the second before the
+ * epoch, such as -1 ms: ORC Java's convention reads it back as +999 ms in every reader, so it is
+ * stored with a negative fraction, as Arrow and GraphAr C++ store it. ORC Java and Arrow read that
+ * correctly; Spark rejects it, as it rejects the same file written by GraphAr C++. Dates and
+ * timestamps are proleptic Gregorian counts written without a calendar flag, as GraphAr C++ and
+ * Spark write them.
  */
 final class OrcTypes {
     private OrcTypes() {}
@@ -261,7 +263,12 @@ final class OrcTypes {
                 long millis = ((Instant) value).toEpochMilli();
                 TimestampColumnVector timestamps = (TimestampColumnVector) vector;
                 timestamps.time[row] = millis;
-                timestamps.nanos[row] = (int) (millis % 1000L) * 1_000_000;
+                timestamps.nanos[row] =
+                        (int)
+                                        (millis < 0 && millis > -1000L
+                                                ? millis
+                                                : Math.floorMod(millis, 1000L))
+                                * 1_000_000;
                 return;
             case LIST:
                 List<?> values = (List<?>) value;

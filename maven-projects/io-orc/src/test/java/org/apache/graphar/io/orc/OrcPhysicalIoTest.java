@@ -57,6 +57,7 @@ import org.apache.graphar.io.VectorRecordBatch;
 import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.io.WriteRequest;
 import org.apache.graphar.storage.local.LocalStorage;
+import org.apache.hadoop.hive.ql.exec.vector.TimestampColumnVector;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -158,6 +159,21 @@ public class OrcPhysicalIoTest {
         writer.write(new WriteRequest(uri, schema, WriteMode.CREATE_NEW), cursor(schema, rows));
 
         assertEquals(rows, rows(reader.read(ReadRequest.builder(uri).build())));
+    }
+
+    @Test
+    public void timestampFractionIsNegativeOnlyInTheSecondBeforeTheEpoch() {
+        Field ts = field("ts", ColumnType.Kind.TIMESTAMP_MILLIS);
+        long[][] cases = {
+            {-2001, 999_000_000}, {-1001, 999_000_000}, {-1000, 0}, {-999, -999_000_000},
+            {-1, -1_000_000}, {0, 0}, {1, 1_000_000}, {1001, 1_000_000}
+        };
+        TimestampColumnVector vector = new TimestampColumnVector(cases.length);
+        for (int row = 0; row < cases.length; row++) {
+            OrcTypes.write(vector, ts, row, Instant.ofEpochMilli(cases[row][0]));
+            assertEquals("millis " + cases[row][0], cases[row][0], vector.time[row]);
+            assertEquals("millis " + cases[row][0], cases[row][1], vector.nanos[row]);
+        }
     }
 
     @Test
