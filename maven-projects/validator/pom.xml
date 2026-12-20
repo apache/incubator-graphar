@@ -28,13 +28,12 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>graphar-root</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>graphar-validator</artifactId>
     <packaging>jar</packaging>
-    <version>${graphar.version}</version>
 
     <name>graphar-validator</name>
 
@@ -48,22 +47,22 @@
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-info</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-core</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-io-api</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-storage-api</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>junit</groupId>
@@ -74,13 +73,13 @@
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-io-parquet</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-storage-local</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
