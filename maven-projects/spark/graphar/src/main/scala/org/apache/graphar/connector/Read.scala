@@ -19,11 +19,7 @@
 
 package org.apache.graphar.connector
 
-import java.util.concurrent.{Executors, TimeUnit}
-
 import scala.collection.JavaConverters._
-import scala.concurrent.{Await, ExecutionContext, Future}
-import scala.concurrent.duration.Duration
 
 import org.apache.graphar.core.ChunkMath
 import org.apache.graphar.info.PropertyGroup
@@ -193,13 +189,43 @@ private[connector] class GraphArScan(
     filters: Seq[Filter],
     options: CaseInsensitiveStringMap
 ) extends Scan
-    with Batch {
+    with Batch
+    with SupportsReportStatistics {
   import GraphArColumns._
 
   private val spark = SparkSession.active
   private val formatOptions = GraphArOptions.formatOptions(options)
   private val conf: Configuration =
     spark.sessionState.newHadoopConfWithOptions(formatOptions)
+
+  /**
+   * What the scan reads, without any I/O. Two scans with the same key read the
+   * same rows, so Spark can reuse the exchange or subquery of one for the
+   * other, as it does for its own file scans.
+   */
+  private lazy val key: Seq[Any] = {
+    val (kind, yaml, adj) = target match {
+      case v: VertexTarget => ("vertex", v.info.dump(), "")
+      case e: EdgeTarget   => ("edge", e.info.dump(), e.adjList.toString)
+    }
+    Seq(
+      kind,
+      target.root,
+      yaml,
+      adj,
+      target.groups.map(GroupNames.name),
+      readSchema,
+      filters.toSet,
+      formatOptions
+    )
+  }
+
+  override def equals(other: Any): Boolean = other match {
+    case that: GraphArScan => key == that.key
+    case _                 => false
+  }
+
+  override def hashCode(): Int = key.hashCode()
 
   override def readSchema(): StructType = readSchema
   override def description(): String =
@@ -318,9 +344,34 @@ private[connector] class GraphArScan(
       }
       .toMap
 
-  override def planInputPartitions(): Array[InputPartition] = target match {
+  /** The chunks to read; planned once, for the statistics and the batch. */
+  private lazy val planned: Array[AlignedChunk] = (target match {
     case v: VertexTarget => planVertices(v)
     case e: EdgeTarget   => planEdges(e)
+  })
+
+  override def planInputPartitions(): Array[InputPartition] =
+    planned.map(c => c: InputPartition)
+
+  /**
+   * The row count is exact: it comes from the vertex and edge counts of the
+   * pruned chunks. The size follows Spark's file scans (the bytes of the files
+   * read, times `spark.sql.sources.fileCompressionFactor`), plus 8 bytes per
+   * row for each id column that is generated rather than read from a file.
+   */
+  override def estimateStatistics(): Statistics = {
+    val rows = planned.map(_.rows).sum
+    val fileBytes = planned.map(_.sizes.sum).sum
+    val factor = spark.sessionState.conf.fileCompressionFactor
+    val fromFiles = sources.flatMap(_.requiredSchema.fieldNames).toSet
+    val generated = readSchema.fieldNames.count(n => !fromFiles.contains(n))
+    val size = (fileBytes * factor).toLong + rows * 8L * generated
+    new Statistics {
+      override def sizeInBytes(): java.util.OptionalLong =
+        java.util.OptionalLong.of(math.max(size, 1L))
+      override def numRows(): java.util.OptionalLong =
+        java.util.OptionalLong.of(rows)
+    }
   }
 
   private def qualified(path: Path): Path =
@@ -337,7 +388,7 @@ private[connector] class GraphArScan(
       )
     }
 
-  private def planVertices(v: VertexTarget): Array[InputPartition] = {
+  private def planVertices(v: VertexTarget): Array[AlignedChunk] = {
     val count = Files.readLong(v.vertexCountPath, conf)
     val chunks = ChunkMath.chunkCount(count, v.chunkSize)
     val bounds = IdBounds.from(VertexIndex, filters)
@@ -370,7 +421,7 @@ private[connector] class GraphArScan(
     }.toArray
   }
 
-  private def planEdges(e: EdgeTarget): Array[InputPartition] = {
+  private def planEdges(e: EdgeTarget): Array[AlignedChunk] = {
     val vertexCount = Files.readLong(e.vertexCountPath, conf)
     val parts = ChunkMath.chunkCount(vertexCount, e.alignedChunkSize)
     val counts = readEdgeCounts(e, parts)
@@ -428,25 +479,10 @@ private[connector] class GraphArScan(
   }
 
   /** Reads the `edge_count` files of all parts in parallel. */
-  private def readEdgeCounts(e: EdgeTarget, parts: Long): Array[Long] = {
-    if (parts == 0) return Array.empty
-    val pool = Executors.newFixedThreadPool(math.min(16, parts.toInt))
-    implicit val ec: ExecutionContext =
-      ExecutionContext.fromExecutorService(pool)
-    try {
-      Await
-        .result(
-          Future.sequence((0L until parts).map { p =>
-            Future(Files.readLong(e.edgeCountPath(p), conf))
-          }),
-          Duration.Inf
-        )
-        .toArray
-    } finally {
-      pool.shutdown()
-      pool.awaitTermination(1, TimeUnit.MINUTES)
-    }
-  }
+  private def readEdgeCounts(e: EdgeTarget, parts: Long): Array[Long] =
+    Parallel
+      .map(0L until parts)(p => Files.readLong(e.edgeCountPath(p), conf))
+      .toArray
 
   override def createReaderFactory(): PartitionReaderFactory = {
     val readers = sources.map { s =>

@@ -37,7 +37,6 @@ import org.apache.spark.sql.functions.{
   array_contains,
   col,
   filter,
-  floor,
   lit,
   when
 }
@@ -174,8 +173,5 @@ object LegacyBridge {
       idColumn: String,
       chunkSize: Long
   ): DataFrame =
-    df.withColumn(
-      GraphArColumns.VertexChunkIndex,
-      floor(col(idColumn) / chunkSize)
-    )
+    GraphArFunctions.withVertexChunkIndex(df, idColumn, chunkSize)
 }

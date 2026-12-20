@@ -21,13 +21,10 @@ package org.apache.graphar.connector
 
 import java.net.URI
 import java.util.UUID
-import java.util.concurrent.{Executors, TimeUnit}
 
 import scala.collection.JavaConverters._
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
-import scala.concurrent.{Await, ExecutionContext, Future}
-import scala.concurrent.duration.Duration
 
 import org.apache.graphar.core.{ChunkMath, EdgeChunkPlacement, OffsetBuilder}
 import org.apache.graphar.info.{EdgeInfo, VertexInfo}
@@ -80,11 +77,23 @@ private[connector] object GraphArFileEntry {
   val EdgeGroup = "edge_group"
 }
 
-/** The result of one write task. */
+/**
+ * The result of one write task: the files it wrote, the edge count of every
+ * part it wrote, and the `(target, staging)` pairs the driver publishes.
+ */
 case class GraphArCommitMessage(
     entries: Array[GraphArFileEntry],
-    partEdgeCounts: Array[(Long, Long)]
+    partEdgeCounts: Array[(Long, Long)],
+    staged: Array[(String, String)]
 ) extends WriterCommitMessage
+
+private[connector] object GraphArCommitMessage {
+  def of(messages: Array[WriterCommitMessage]): Array[GraphArCommitMessage] =
+    messages.collect { case m: GraphArCommitMessage => m }
+
+  def staged(messages: Array[WriterCommitMessage]): Seq[(String, String)] =
+    of(messages).flatMap(_.staged).toSeq
+}
 
 /** Vertex or edge metadata shipped to executors as YAML. */
 private[connector] case class ShippedVertexInfo(yaml: String) {
@@ -129,6 +138,15 @@ private[connector] object Projections {
             s"which cannot be written as ${field.dataType.simpleString}."
         )
       }
+    }
+
+  /** Fails on a null in a required id column, which the format cannot hold. */
+  def requireNotNull(row: InternalRow, ordinal: Int, name: String): Unit =
+    if (row.isNullAt(ordinal)) {
+      throw new IllegalArgumentException(
+        s"Column '$name' is null in a row; GraphAr ids and edge endpoints " +
+          "must not be null."
+      )
     }
 
   def requireLong(input: StructType, name: String): Int = {
@@ -283,9 +301,15 @@ private[connector] class VertexGroupWrite(
     }
 
     override def commit(messages: Array[WriterCommitMessage]): Unit = {
-      val entries = messages.collect { case m: GraphArCommitMessage =>
-        m.entries
-      }.flatten
+      val entries = GraphArCommitMessage.of(messages).flatMap(_.entries)
+      entries.groupBy(e => (e.group, e.chunk)).foreach {
+        case ((group, chunk), es) if es.length > 1 =>
+          throw new IllegalStateException(
+            s"Vertex chunk $chunk of group $group was written by " +
+              s"${es.length} tasks; the rows of a chunk must be in one task."
+          )
+        case _ =>
+      }
       val rowsPerChunk = entries
         .groupBy(_.chunk)
         .map { case (chunk, es) => chunk -> es.map(_.rowCount).max }
@@ -332,10 +356,31 @@ private[connector] class VertexGroupWrite(
           )
         }
       }
+      // everything is validated; from here on the layout is replaced
+      val staged = GraphArCommitMessage.staged(messages)
+      if (Files.exists(countPath, conf)) {
+        countPath.getFileSystem(conf).delete(countPath, false)
+      }
+      StagedCommit.publish(staged, conf)
+      val keep = staged.map(p => new Path(p._1)).toSet
+      Parallel.map(groupDirs)(dir =>
+        StagedCommit.tidy(dir, keep, writeId, conf, StagedCommit.Chunks)
+      )
       Files.writeLong(countPath, vertexCount, conf)
     }
 
-    override def abort(messages: Array[WriterCommitMessage]): Unit = ()
+    override def abort(messages: Array[WriterCommitMessage]): Unit = {
+      StagedCommit.discard(GraphArCommitMessage.staged(messages), conf)
+      Parallel.map(groupDirs)(dir =>
+        StagedCommit.tidy(dir, Set.empty, writeId, conf, None)
+      )
+      ()
+    }
+
+    private def groupDirs: Seq[Path] =
+      target.groups.map(g =>
+        Files.resolve(target.root, target.info.getPropertyGroupUri(g))
+      )
 
     private def chunkSize = target.chunkSize
   }
@@ -357,6 +402,7 @@ private[connector] class VertexChunkWriter(
 ) extends DataWriter[InternalRow] {
   private val context = TaskContext.get()
   private val files = new StagedFiles(conf, writeId)
+  private val contexts = TaskContexts.forTask(context, partitionId)
   private val projections = projectionExprs.map(UnsafeProjection.create)
   private val entries = ArrayBuffer.empty[GraphArFileEntry]
   private var chunk = -1L
@@ -364,6 +410,12 @@ private[connector] class VertexChunkWriter(
   private var writers: Seq[(OutputWriter, Path)] = Seq.empty
 
   override def write(row: InternalRow): Unit = {
+    Projections.requireNotNull(row, idOrdinal, GraphArColumns.VertexIndex)
+    Projections.requireNotNull(
+      row,
+      chunkOrdinal,
+      GraphArColumns.VertexChunkIndex
+    )
     val id = row.getLong(idOrdinal)
     val rowChunk = row.getLong(chunkOrdinal)
     if (id < 0 || rowChunk != id / chunkSize) {
@@ -383,7 +435,9 @@ private[connector] class VertexChunkWriter(
     }
     var i = 0
     while (i < writers.size) {
-      writers(i)._1.write(projections(i)(row))
+      val out = projections(i)(row)
+      specs(i).check(out, writers(i)._2)
+      writers(i)._1.write(out)
       i += 1
     }
     nextId += 1
@@ -397,13 +451,7 @@ private[connector] class VertexChunkWriter(
       val group = info.getPropertyGroups.get(g)
       val path =
         Files.resolve(root, info.getPropertyGroupChunkUri(group, index))
-      val ctx = PhysicalFormat.taskContext(
-        spec,
-        context.stageId(),
-        partitionId,
-        context.attemptNumber()
-      )
-      (files.openWriter(spec, path, ctx), path)
+      (files.openWriter(spec, path, contexts(spec)), path)
     }
   }
 
@@ -430,8 +478,7 @@ private[connector] class VertexChunkWriter(
 
   override def commit(): WriterCommitMessage = {
     finishChunk()
-    files.commit()
-    GraphArCommitMessage(entries.toArray, Array.empty)
+    GraphArCommitMessage(entries.toArray, Array.empty, files.finish())
   }
 
   override def abort(): Unit = files.abort()
@@ -543,6 +590,7 @@ private[connector] class EdgeGroupWrite(
         target.alignedChunkSize,
         alignedVertexCount,
         if (target.bySource) srcOrdinal else dstOrdinal,
+        if (target.bySource) dstOrdinal else srcOrdinal,
         chunkOrdinal,
         adjSpec,
         offsetSpec,
@@ -562,64 +610,118 @@ private[connector] class EdgeGroupWrite(
     }
 
     override def commit(messages: Array[WriterCommitMessage]): Unit = {
-      if (!writeAdjList) return
-      val seen = messages
-        .collect { case m: GraphArCommitMessage => m.partEdgeCounts }
-        .flatten
-        .map(_._1)
-        .toSet
+      val counts = GraphArCommitMessage.of(messages).flatMap(_.partEdgeCounts)
+      counts.groupBy(_._1).foreach {
+        case (part, cs) if cs.length > 1 =>
+          throw new IllegalStateException(
+            s"Part $part of ${target.name} was written by ${cs.length} " +
+              "tasks; the edges of a part must be in one task."
+          )
+        case _ =>
+      }
       val parts =
         ChunkMath.chunkCount(alignedVertexCount, target.alignedChunkSize)
-      val missing = (0L until parts).filterNot(seen.contains)
-      writeEmptyParts(missing)
+      val outside = counts.map(_._1).filter(p => p < 0 || p >= parts)
+      if (outside.nonEmpty) {
+        throw new IllegalStateException(
+          s"Parts ${outside.sorted.mkString(", ")} of ${target.name} are " +
+            s"outside the $parts parts of $alignedVertexCount vertices."
+        )
+      }
+      val seen = counts.map(_._1).toSet
+      // everything is validated; from here on the layout is replaced
+      val empty =
+        if (writeAdjList) {
+          stageEmptyParts((0L until parts).filterNot(seen.contains))
+        } else Seq.empty
+      val staged = GraphArCommitMessage.staged(messages) ++ empty
+      val countPath = target.vertexCountPath
+      if (writeAdjList && Files.exists(countPath, conf)) {
+        countPath.getFileSystem(conf).delete(countPath, false)
+      }
+      StagedCommit.publish(staged, conf)
+      val keep = staged.map(p => new Path(p._1)).toSet
+      Parallel.map(ownedDirs) { case (dir, stale) =>
+        StagedCommit.tidy(dir, keep, writeId, conf, stale)
+      }
       // The vertex count of the layout is written last and marks it complete.
-      Files.writeLong(target.vertexCountPath, alignedVertexCount, conf)
+      if (writeAdjList) Files.writeLong(countPath, alignedVertexCount, conf)
     }
 
-    /** Parts without edges still have an offset chunk and an edge count. */
-    private def writeEmptyParts(parts: Seq[Long]): Unit = {
-      if (parts.isEmpty) return
-      logInfo(s"Writing ${parts.size} parts without edges of ${target.name}.")
-      val pool = Executors.newFixedThreadPool(math.min(16, parts.size))
-      implicit val ec: ExecutionContext =
-        ExecutionContext.fromExecutorService(pool)
-      try {
-        val work = parts.map { part =>
-          Future {
-            val files = new StagedFiles(conf, writeId)
-            try {
-              offsetSpec.foreach { spec =>
-                val path = Files.resolve(
-                  target.root,
-                  target.info.getOffsetChunkUri(target.adjList, part)
-                )
-                val ctx = PhysicalFormat.taskContext(spec, 0, part.toInt, 0)
-                val writer = files.openWriter(spec, path, ctx)
-                val width = ChunkMath.chunkWidth(
-                  alignedVertexCount,
-                  target.alignedChunkSize,
-                  part
-                )
-                val zero = InternalRow(0L)
-                var i = 0L
-                while (i <= width) { writer.write(zero); i += 1 }
-                files.close(writer)
-              }
-              files.writeLong(target.edgeCountPath(part), 0L)
-              files.commit()
-            } catch {
-              case e: Throwable => files.abort(); throw e
+    /**
+     * The directories this write owns, with the names of the files in them that
+     * belong to the layout and are removed when the new layout lacks them.
+     */
+    private def ownedDirs: Seq[(Path, Option[scala.util.matching.Regex])] = {
+      val groups = target.groups.map { g =>
+        Files.resolve(
+          target.root,
+          target.info.getPropertyGroupUri(g, target.adjList)
+        ) -> StagedCommit.Chunks
+      }
+      val adj =
+        if (writeAdjList) {
+          Seq(
+            Files.resolve(
+              target.root,
+              target.info.getAdjacentListUri(target.adjList)
+            ) -> StagedCommit.Chunks,
+            target.edgeCountPath(0).getParent -> Some(StagedCommit.EdgeCount)
+          ) ++ offsetSpec.map(_ =>
+            Files.resolve(
+              target.root,
+              target.info.getOffsetUri(target.adjList)
+            ) -> StagedCommit.Chunks
+          )
+        } else Nil
+      adj ++ groups
+    }
+
+    /**
+     * Stages the files of the parts without edges: zero offsets and an edge
+     * count of 0.
+     */
+    private def stageEmptyParts(parts: Seq[Long]): Seq[(String, String)] = {
+      if (parts.nonEmpty) {
+        logInfo(s"Writing ${parts.size} parts without edges of ${target.name}.")
+      }
+      Parallel
+        .map(parts) { part =>
+          val files = new StagedFiles(conf, writeId)
+          try {
+            offsetSpec.foreach { spec =>
+              val path = Files.resolve(
+                target.root,
+                target.info.getOffsetChunkUri(target.adjList, part)
+              )
+              val ctx = PhysicalFormat.taskContext(spec, 0, part.toInt, 0)
+              val writer = files.openWriter(spec, path, ctx)
+              val width = ChunkMath.chunkWidth(
+                alignedVertexCount,
+                target.alignedChunkSize,
+                part
+              )
+              val zero = InternalRow(0L)
+              var i = 0L
+              while (i <= width) { writer.write(zero); i += 1 }
+              files.close(writer)
             }
+            files.writeLong(target.edgeCountPath(part), 0L)
+            files.finish().toSeq
+          } catch {
+            case e: Throwable => files.abort(); throw e
           }
         }
-        Await.result(Future.sequence(work), Duration.Inf)
-      } finally {
-        pool.shutdown()
-        pool.awaitTermination(1, TimeUnit.MINUTES)
-      }
+        .flatten
     }
 
-    override def abort(messages: Array[WriterCommitMessage]): Unit = ()
+    override def abort(messages: Array[WriterCommitMessage]): Unit = {
+      StagedCommit.discard(GraphArCommitMessage.staged(messages), conf)
+      Parallel.map(ownedDirs) { case (dir, _) =>
+        StagedCommit.tidy(dir, Set.empty, writeId, conf, None)
+      }
+      ()
+    }
   }
 }
 
@@ -631,6 +733,7 @@ private[connector] case class EdgeWriterArgs(
     alignedChunkSize: Long,
     alignedVertexCount: Long,
     alignedOrdinal: Int,
+    otherOrdinal: Int,
     chunkOrdinal: Int,
     adjSpec: Option[FileWriterSpec],
     offsetSpec: Option[FileWriterSpec],
@@ -662,6 +765,10 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
   private val entries = ArrayBuffer.empty[GraphArFileEntry]
   private val partCounts = ArrayBuffer.empty[(Long, Long)]
   private val adjListName = args.adjList.toString
+  private val (alignedName, otherName) =
+    if (args.adjList.getAlignedBy == "src") {
+      (GraphArColumns.SrcIndex, GraphArColumns.DstIndex)
+    } else (GraphArColumns.DstIndex, GraphArColumns.SrcIndex)
 
   private var part = -1L
   private var placement: EdgeChunkPlacement = _
@@ -673,15 +780,24 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
 
   private def info: EdgeInfo = args.info.info
 
-  private def taskContext(spec: FileWriterSpec) =
-    PhysicalFormat.taskContext(
-      spec,
-      context.stageId(),
-      partitionId,
-      context.attemptNumber()
-    )
+  private val taskContext = TaskContexts.forTask(context, partitionId)
 
   override def write(row: InternalRow): Unit = {
+    Projections.requireNotNull(row, args.alignedOrdinal, alignedName)
+    Projections.requireNotNull(
+      row,
+      args.chunkOrdinal,
+      GraphArColumns.VertexChunkIndex
+    )
+    if (args.adjSpec.isDefined) {
+      Projections.requireNotNull(row, args.otherOrdinal, otherName)
+      if (row.getLong(args.otherOrdinal) < 0) {
+        throw new IllegalArgumentException(
+          s"Column '$otherName' must not be negative, got " +
+            s"${row.getLong(args.otherOrdinal)}."
+        )
+      }
+    }
     val aligned = row.getLong(args.alignedOrdinal)
     val rowPart = row.getLong(args.chunkOrdinal)
     if (aligned < 0 || aligned >= args.alignedVertexCount) {
@@ -708,7 +824,9 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
     }
     var g = 0
     while (g < groupProjections.size) {
-      chunkWriters(i + g)._1.write(groupProjections(g)(row))
+      val out = groupProjections(g)(row)
+      args.groupSpecs(g).check(out, chunkWriters(i + g)._2)
+      chunkWriters(i + g)._1.write(out)
       g += 1
     }
     edges += 1
@@ -813,8 +931,7 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
 
   override def commit(): WriterCommitMessage = {
     finishPart()
-    files.commit()
-    GraphArCommitMessage(entries.toArray, partCounts.toArray)
+    GraphArCommitMessage(entries.toArray, partCounts.toArray, files.finish())
   }
 
   override def abort(): Unit = files.abort()

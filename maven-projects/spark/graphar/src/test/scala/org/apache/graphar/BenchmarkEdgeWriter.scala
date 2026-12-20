@@ -28,7 +28,9 @@ import org.apache.spark.sql.functions._
  */
 class BenchmarkEdgeWriter extends BaseTestSuite {
   test("benchmark EdgeWriter.writeEdges") {
-    assume(sys.env.contains("GAR_BENCHMARK"))
+    // a Boolean, not sys.env: a failed assume prints its operands
+    val enabled = sys.env.get("GAR_BENCHMARK").isDefined
+    assume(enabled, "set GAR_BENCHMARK to run the benchmark")
     val vertices = sys.env.getOrElse("GAR_BENCH_VERTICES", "100000").toLong
     val edges = sys.env.getOrElse("GAR_BENCH_EDGES", "1000000").toLong
     val info = EdgeInfo.loadEdgeInfo(

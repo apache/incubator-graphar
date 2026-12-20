@@ -100,7 +100,9 @@ class TestGraphArDataSource extends BaseTestSuite {
         concat(lit("p"), col("id")).as("name"),
         (col("id") % 90).cast("int").as("age")
       )
-      .withColumn(VertexChunkIndex, floor(col(VertexIndex) / chunkSize))
+      .transform(
+        GraphArFunctions.withVertexChunkIndex(_, VertexIndex, chunkSize)
+      )
       .repartition(7) // shuffled input; the source must order it
 
   private def writeVertices(
@@ -205,7 +207,7 @@ class TestGraphArDataSource extends BaseTestSuite {
     spark
       .createDataFrame(rows)
       .toDF(SrcIndex, DstIndex, "weight", "since")
-      .withColumn(VertexChunkIndex, floor(col(aligned) / chunkSize))
+      .transform(GraphArFunctions.withVertexChunkIndex(_, aligned, chunkSize))
       .repartition(5)
   }
 
@@ -426,5 +428,214 @@ class TestGraphArDataSource extends BaseTestSuite {
     // the shuffle-map stage and the write stage (AQE may split them in jobs)
     assert(jobs <= 3, s"$jobs jobs")
     assert(readEdges(root, yaml, "ordered_by_source").count() == 20000)
+  }
+
+  // ---------------------------------------------------------------------
+  // commit protocol and input validation
+  // ---------------------------------------------------------------------
+
+  private def messages(e: Throwable): String =
+    Iterator
+      .iterate(e)(_.getCause)
+      .takeWhile(_ != null)
+      .map(t => String.valueOf(t.getMessage))
+      .mkString(" | ")
+
+  private def filesUnder(root: JPath): Seq[String] = {
+    val stream = JFiles.walk(root)
+    try {
+      stream
+        .filter(p => JFiles.isRegularFile(p))
+        .map[String](p => root.relativize(p).toString)
+        .toArray
+        .toSeq
+        .map(_.toString)
+        .filterNot(_.endsWith(".crc"))
+        .sorted
+    } finally stream.close()
+  }
+
+  test("a failed overwrite leaves the previous layout in place") {
+    val root = tempRoot()
+    val yaml = vertexYaml(4)
+    val before = vertices(10, 4)
+    writeVertices(before, root, yaml)
+    val expected = readVertices(root, yaml).collect().toSet
+    val layout = filesUnder(root)
+
+    // a task fails after the tasks of other chunks have finished
+    val renamed = vertices(10, 4).withColumn("name", lit("new"))
+    val failing = renamed.withColumn(
+      VertexIndex,
+      when(col(VertexIndex) === 9, lit(null)).otherwise(col(VertexIndex))
+    )
+    val taskError = intercept[Exception](writeVertices(failing, root, yaml))
+    assert(messages(taskError).contains("must not be null"))
+    assert(readVertices(root, yaml).collect().toSet == expected)
+    assert(filesUnder(root) == layout)
+
+    // the driver rejects the write after every task has finished
+    val gappy = renamed.filter(col(VertexIndex) =!= 5)
+    intercept[Exception](writeVertices(gappy, root, yaml))
+    assert(readVertices(root, yaml).collect().toSet == expected)
+    assert(filesUnder(root) == layout)
+  }
+
+  test("an overwrite removes the chunks of the previous layout") {
+    val root = tempRoot()
+    val yaml = vertexYaml(2)
+    writeVertices(vertices(10, 2), root, yaml)
+    writeVertices(vertices(3, 2), root, yaml)
+    val groupDir = root.resolve("vertex/person/name_age")
+    assert(
+      filesUnder(groupDir) == Seq("chunk0", "chunk1"),
+      filesUnder(groupDir)
+    )
+    assert(spark.read.parquet(groupDir.toString).count() == 3)
+    assert(readVertices(root, yaml).count() == 3)
+
+    val edgeYml = edgeYaml(4, 3)
+    writeEdges(
+      edges(25, 4, bySrc = true),
+      root,
+      edgeYml,
+      "ordered_by_source",
+      25
+    )
+    val small = edges(25, 4, bySrc = true).filter(col(SrcIndex) < 9)
+    writeEdges(
+      small.filter(col(DstIndex) < 9),
+      root,
+      edgeYml,
+      "ordered_by_source",
+      9
+    )
+    val base = root.resolve("edge/person_knows_person/ordered_by_source")
+    val left = filesUnder(base)
+    val partOf = "(?:adj_list|weight|since)/part(\\d+)/.*".r
+    val chunkOf = "offset/chunk(\\d+)".r
+    val countOf = "edge_count(\\d+)".r
+    left.foreach {
+      case partOf(p)  => assert(p.toInt < 3, left)
+      case chunkOf(p) => assert(p.toInt < 3, left)
+      case countOf(p) => assert(p.toInt < 3, left)
+      case other      => assert(other == "vertex_count", left)
+    }
+    assert(
+      readEdges(root, edgeYml, "ordered_by_source").collect().toSet ==
+        small.filter(col(DstIndex) < 9).drop(VertexChunkIndex).collect().toSet
+    )
+  }
+
+  test("null ids and edge endpoints are rejected") {
+    val root = tempRoot()
+    val nullId = vertices(10, 4).withColumn(
+      VertexIndex,
+      when(col(VertexIndex) === 3, lit(null)).otherwise(col(VertexIndex))
+    )
+    val vertexError =
+      intercept[Exception](writeVertices(nullId, root, vertexYaml(4)))
+    assert(messages(vertexError).contains(s"'$VertexIndex' is null"))
+
+    val nullDst = edges(25, 4, bySrc = true).withColumn(
+      DstIndex,
+      when(col(SrcIndex) === 0, lit(null)).otherwise(col(DstIndex))
+    )
+    val edgeError = intercept[Exception](
+      writeEdges(nullDst, root, edgeYaml(4, 3), "ordered_by_source", 25)
+    )
+    assert(messages(edgeError).contains(s"'$DstIndex' is null"))
+  }
+
+  test("CSV groups keep rows whose values are all null") {
+    val root = tempRoot()
+    val yaml = vertexYaml(3, "csv")
+    // a null in the two-column group is written as "," and read back
+    val nulls = vertices(11, 3)
+      .withColumn(
+        "name",
+        when(col(VertexIndex) % 4 === 1, lit(null)).otherwise(col("name"))
+      )
+      .withColumn(
+        "age",
+        when(col(VertexIndex) % 4 === 1, lit(null)).otherwise(col("age"))
+      )
+    writeVertices(nulls, root, yaml)
+    assert(
+      readVertices(root, yaml).collect().toSet ==
+        nulls.drop(VertexChunkIndex).collect().toSet
+    )
+    // a null in a single-column group would be dropped by the CSV writer
+    val nullKey = vertices(11, 3).withColumn(
+      "id",
+      when(col(VertexIndex) === 4, lit(null)).otherwise(col("id"))
+    )
+    val error = intercept[Exception](writeVertices(nullKey, root, yaml))
+    assert(messages(error).contains("single column"))
+    assert(
+      readVertices(root, yaml).collect().toSet ==
+        nulls.drop(VertexChunkIndex).collect().toSet
+    )
+  }
+
+  // ---------------------------------------------------------------------
+  // planning: scan reuse, statistics, chunk column
+  // ---------------------------------------------------------------------
+
+  test("equal scans reuse an exchange and report statistics") {
+    val root = tempRoot()
+    val yaml = vertexYaml(4)
+    writeVertices(vertices(25, 4), root, yaml)
+
+    def ages = readVertices(root, yaml).groupBy("age").count()
+    val both = ages.union(ages)
+    assert(both.count() == 50)
+    both.collect()
+    assert(
+      both.queryExecution.executedPlan.toString.contains("ReusedExchange"),
+      both.queryExecution.executedPlan
+    )
+
+    def scanStats(df: DataFrame) =
+      df.queryExecution.optimizedPlan.collectLeaves().head.stats
+    val all = scanStats(readVertices(root, yaml))
+    val pruned =
+      scanStats(readVertices(root, yaml).filter(col(VertexIndex) < 8))
+    assert(pruned.sizeInBytes > 0 && pruned.sizeInBytes < all.sizeInBytes)
+    // Spark 4 keeps the reported row count only with the cost-based optimizer
+    val cbo = spark.conf.get("spark.sql.cbo.enabled")
+    spark.conf.set("spark.sql.cbo.enabled", "true")
+    try {
+      // the pushed id filter prunes to two chunks of four vertices
+      val rows = scanStats(
+        readVertices(root, yaml).filter(col(VertexIndex) < 8)
+      ).rowCount
+      assert(rows.contains(BigInt(8)), rows)
+    } finally spark.conf.set("spark.sql.cbo.enabled", cbo)
+
+    // small enough to broadcast, which Spark never does without statistics
+    val joined = spark
+      .range(1000)
+      .withColumnRenamed("id", "n")
+      .join(readVertices(root, yaml), col("n") === col(VertexIndex))
+    joined.collect()
+    assert(
+      joined.queryExecution.executedPlan.toString.contains("BroadcastHashJoin"),
+      joined.queryExecution.executedPlan
+    )
+  }
+
+  test("the chunk column uses exact integer division") {
+    val big = 9007199254740995L // 2^53 + 3, not exact as a double
+    val row = spark
+      .range(1)
+      .select(lit(big).as("id"))
+      .transform(GraphArFunctions.withVertexChunkIndex(_, "id", 3))
+      .head()
+    assert(row.getLong(1) == big / 3)
+    // floor(id / 3) divides as double and gives the next chunk
+    assert(
+      spark.range(1).select(floor(lit(big) / 3)).head().getLong(0) != big / 3
+    )
   }
 }

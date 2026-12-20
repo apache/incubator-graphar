@@ -33,6 +33,19 @@ import java.io.{BufferedWriter, OutputStreamWriter}
 /** GraphWriter is a class to help to write graph data in graph format. */
 class GraphWriter() {
 
+  private var idStrategy: IndexGenerator.IdStrategy = IndexGenerator.Positional
+
+  /**
+   * Sets how vertex ids are assigned. The default,
+   * [[IndexGenerator.Positional]], numbers vertices in input order;
+   * [[IndexGenerator.Keyed]] derives them from the primary keys without
+   * materializing the input.
+   */
+  def setIdStrategy(strategy: IndexGenerator.IdStrategy): this.type = {
+    idStrategy = strategy
+    this
+  }
+
   /**
    * Put the vertex DataFrame into writer.
    *
@@ -96,7 +109,8 @@ class GraphWriter() {
         val df_and_mapping = IndexGenerator
           .generateVertexIndexColumnAndIndexMapping(
             vertices(vertexType),
-            primaryKey
+            primaryKey,
+            idStrategy
           )
         df_and_mapping._1.persist(
           GeneralParams.defaultStorageLevel

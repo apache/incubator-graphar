@@ -242,7 +242,13 @@ class EdgeReader(
     if (!addIndex) df.select(columns: _*)
     else if (vertexChunk.isEmpty)
       df.select(df.col(GeneralParams.edgeIndexCol) +: columns: _*)
-    else IndexGenerator.generateEdgeIndexColumn(df.select(columns: _*))
+    else
+      // a file scan has a stable layout, so no checkpoint is needed
+      IndexGenerator.withDenseIndex(
+        df.select(columns: _*),
+        GeneralParams.edgeIndexCol,
+        checkpoint = false
+      )
   }
 
   /**

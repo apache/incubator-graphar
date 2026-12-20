@@ -21,6 +21,9 @@ package org.apache.graphar
 
 import org.apache.graphar.util.IndexGenerator
 
+import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.functions.{col, udf}
+
 class IndexGeneratorSuite extends BaseTestSuite {
 
   test("generate vertex index") {
@@ -79,4 +82,77 @@ class IndexGeneratorSuite extends BaseTestSuite {
     edge_df_src_dst_index.show()
   }
 
+  // an input whose partitioning and row order change on every evaluation
+  private def unstableVertices(n: Long): DataFrame = {
+    val noise = udf(() => scala.util.Random.nextLong()).asNondeterministic()
+    spark
+      .range(0, n, 1, 7)
+      .select(col("id").cast("string").as("key"), (col("id") * 3).as("value"))
+      .repartition(5, noise())
+  }
+
+  private def idsByKey(df: DataFrame, key: String): Map[String, Long] =
+    df.select(key, GeneralParams.vertexIndexCol)
+      .collect()
+      .map(r => r.getString(0) -> r.getLong(1))
+      .toMap
+
+  test("positional ids are the same in every use of the result") {
+    val n = 5000L
+    val (withIndex, mapping) = IndexGenerator
+      .generateVertexIndexColumnAndIndexMapping(unstableVertices(n), "key")
+    val first = idsByKey(withIndex, "key")
+    val second = idsByKey(withIndex, "key")
+    assert(first.size == n)
+    assert(first.values.toSeq.sorted == (0L until n))
+    assert(first == second)
+    assert(idsByKey(mapping, GeneralParams.primaryCol) == first)
+  }
+
+  test("keyed ids do not depend on the layout of the input") {
+    val n = 5000L
+    val keyed = IndexGenerator.Keyed()
+    val (withIndex, mapping) = IndexGenerator
+      .generateVertexIndexColumnAndIndexMapping(
+        unstableVertices(n),
+        "key",
+        keyed
+      )
+    val first = idsByKey(withIndex, "key")
+    val second = idsByKey(withIndex, "key")
+    val fromMapping = idsByKey(mapping, GeneralParams.primaryCol)
+    assert(first.size == n)
+    assert(first.values.toSeq.sorted == (0L until n))
+    assert(first == second)
+    assert(first == fromMapping)
+    // a fresh plan over the same rows assigns the same ids
+    val again = IndexGenerator.constructVertexIndexMapping(
+      unstableVertices(n),
+      "key",
+      keyed
+    )
+    assert(idsByKey(again, GeneralParams.primaryCol) == first)
+    // the bucket count does not change density
+    val fewBuckets = IndexGenerator.constructVertexIndexMapping(
+      unstableVertices(n),
+      "key",
+      IndexGenerator.Keyed(numBuckets = 3)
+    )
+    assert(
+      idsByKey(fewBuckets, GeneralParams.primaryCol).values.toSeq.sorted ==
+        (0L until n)
+    )
+  }
+
+  test("keyless ids are fixed once assigned") {
+    val n = 5000L
+    val withIndex = IndexGenerator.generateVertexIndexColumn(
+      unstableVertices(n)
+    )
+    assert(withIndex.columns.head == GeneralParams.vertexIndexCol)
+    val first = idsByKey(withIndex, "key")
+    val second = idsByKey(withIndex, "key")
+    assert(first.values.toSeq.sorted == (0L until n))
+    assert(first == second)
+  }
 }

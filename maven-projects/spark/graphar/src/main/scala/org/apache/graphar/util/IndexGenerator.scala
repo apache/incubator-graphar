@@ -22,28 +22,107 @@ package org.apache.graphar.util
 import org.apache.graphar.GeneralParams
 
 import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.functions._
 
 /**
  * Helpers that assign dense GraphAr ids and translate edge endpoints to them.
  *
- * Ids are the position of a row in the input: partition by partition, row by
- * row. The input must produce the same rows in the same partitions every time
- * it is computed, so cache or checkpoint inputs that come from a
- * non-deterministic source.
+ * Two ways of assigning ids are available, see [[IndexGenerator.IdStrategy]]:
+ *
+ *   - [[IndexGenerator.Positional]] (the default) numbers rows by their
+ *     position in the input, partition by partition, like the C++ writer and
+ *     earlier versions of this library. The input is materialized with
+ *     `localCheckpoint` first, so that the row counts and the ids come from one
+ *     fixed layout, and every later use of the result (the vertex write, the
+ *     mapping joined to the edges) sees the same ids. The cost is one
+ *     materialization of the input; losing an executor that holds checkpoint
+ *     blocks fails the job instead of silently renumbering rows.
+ *   - [[IndexGenerator.Keyed]] derives the ids from the values of a unique key:
+ *     a row goes to the bucket `pmod(xxhash64(key), numBuckets)` and its id is
+ *     the number of rows in the earlier buckets plus the rank of its key in its
+ *     own bucket. Nothing is materialized and the ids do not depend on
+ *     partitioning, row order, AQE or task retries, but they do not follow the
+ *     input order. Rows with equal keys get distinct ids, but which of them
+ *     gets which id is not stable.
  */
 object IndexGenerator {
+
+  /** How dense ids are assigned; see the class documentation. */
+  sealed trait IdStrategy
+
+  /** Ids follow the input order; the input is checkpointed once. */
+  case object Positional extends IdStrategy
+
+  /** Ids are derived from the values of a unique key. */
+  final case class Keyed(numBuckets: Int = DefaultKeyBuckets)
+      extends IdStrategy {
+    require(numBuckets > 0, s"numBuckets must be positive, got $numBuckets")
+  }
+
+  /** Default number of hash buckets for keyed ids. */
+  val DefaultKeyBuckets: Int = 4096
 
   private val RowIdBits = 33 // monotonically_increasing_id: pid << 33 | row
 
   /**
-   * Adds a dense, zero-based id column as the first column, replacing a column
-   * of the same name. One small job counts the rows of every partition; no row
-   * goes through the RDD API.
+   * Adds a dense, zero-based id column derived from the values of `keyColumn`
+   * as the first column, replacing a column of the same name. The result is
+   * lazy and the same on every evaluation as long as the input holds the same
+   * rows; see [[Keyed]].
    */
-  def withDenseIndex(input: DataFrame, indexColumn: String): DataFrame = {
-    // an existing index column is replaced, not duplicated
+  def withKeyedIndex(
+      input: DataFrame,
+      keyColumn: String,
+      indexColumn: String,
+      numBuckets: Int = DefaultKeyBuckets
+  ): DataFrame = {
+    require(numBuckets > 0, s"numBuckets must be positive, got $numBuckets")
     val df = input.drop(indexColumn)
+    val key = df.col(s"`$keyColumn`")
+    val bucket = "_graphar_bucket"
+    val start = "_graphar_start"
+    val bucketed = df.withColumn(bucket, pmod(xxhash64(key), lit(numBuckets)))
+    // per-bucket row counts turned into the first id of each bucket; at most
+    // numBuckets rows, so the global window and the broadcast stay small
+    val starts = bucketed
+      .groupBy(bucket)
+      .agg(count(lit(1)).as("_graphar_count"))
+      .select(
+        col(bucket),
+        (sum("_graphar_count").over(Window.orderBy(bucket)) -
+          col("_graphar_count")).as(start)
+      )
+    val rank = row_number().over(Window.partitionBy(bucket).orderBy(key))
+    bucketed
+      .join(broadcast(starts), Seq(bucket), "left")
+      .select(
+        (coalesce(
+          col(start),
+          raise_error(
+            lit(
+              "The input of a GraphAr keyed index changed while the ids " +
+                "were computed; make the input deterministic."
+            )
+          ).cast("long")
+        ) + rank - 1).as(indexColumn) +: df.columns.map(c => col(s"`$c`")): _*
+      )
+  }
+
+  /**
+   * Adds a dense, zero-based id column that follows the position of each row in
+   * the input, replacing a column of the same name. The input must produce the
+   * same rows in the same partitions every time it is computed; callers that
+   * cannot guarantee it pass `checkpoint = true`.
+   */
+  def withDenseIndex(
+      input: DataFrame,
+      indexColumn: String,
+      checkpoint: Boolean = true
+  ): DataFrame = {
+    // an existing index column is replaced, not duplicated
+    val dropped = input.drop(indexColumn)
+    val df = if (checkpoint) dropped.localCheckpoint(eager = true) else dropped
     val spark = df.sparkSession
     val rowId = "_graphar_row_id"
     val partition = "_graphar_partition"
@@ -73,13 +152,34 @@ object IndexGenerator {
 
   // index helper for the vertex DataFrame
 
+  /** Adds the id column with the given strategy, keyed by `keyColumn`. */
+  def withIndex(
+      df: DataFrame,
+      keyColumn: String,
+      indexColumn: String,
+      strategy: IdStrategy
+  ): DataFrame = strategy match {
+    case Positional => withDenseIndex(df, indexColumn)
+    case Keyed(buckets) =>
+      withKeyedIndex(df, keyColumn, indexColumn, buckets)
+  }
+
   def constructVertexIndexMapping(
       vertexDf: DataFrame,
       primaryKey: String
   ): DataFrame =
-    withDenseIndex(
+    constructVertexIndexMapping(vertexDf, primaryKey, Positional)
+
+  def constructVertexIndexMapping(
+      vertexDf: DataFrame,
+      primaryKey: String,
+      strategy: IdStrategy
+  ): DataFrame =
+    withIndex(
       vertexDf.select(col(s"`$primaryKey`")),
-      GeneralParams.vertexIndexCol
+      primaryKey,
+      GeneralParams.vertexIndexCol,
+      strategy
     )
       .withColumnRenamed(primaryKey, GeneralParams.primaryCol)
 
@@ -89,10 +189,22 @@ object IndexGenerator {
   def generateVertexIndexColumnAndIndexMapping(
       vertexDf: DataFrame,
       primaryKey: String = ""
+  ): (DataFrame, DataFrame) =
+    generateVertexIndexColumnAndIndexMapping(vertexDf, primaryKey, Positional)
+
+  def generateVertexIndexColumnAndIndexMapping(
+      vertexDf: DataFrame,
+      primaryKey: String,
+      strategy: IdStrategy
   ): (DataFrame, DataFrame) = {
     val primary_key: String =
       if (primaryKey == "") vertexDf.columns(0) else primaryKey
-    val df_with_index = generateVertexIndexColumn(vertexDf)
+    val df_with_index = withIndex(
+      vertexDf,
+      primary_key,
+      GeneralParams.vertexIndexCol,
+      strategy
+    )
     val index_mapping = df_with_index.select(
       col(GeneralParams.vertexIndexCol),
       col(s"`$primary_key`").as(GeneralParams.primaryCol)
@@ -183,18 +295,32 @@ object IndexGenerator {
   def generateSrcIndexForEdges(
       edgeDf: DataFrame,
       srcColumnName: String
+  ): DataFrame = generateSrcIndexForEdges(edgeDf, srcColumnName, Positional)
+
+  def generateSrcIndexForEdges(
+      edgeDf: DataFrame,
+      srcColumnName: String,
+      strategy: IdStrategy
   ): DataFrame = {
     val srcDf = edgeDf.select(col(s"`$srcColumnName`")).distinct()
-    val srcIndexMapping = constructVertexIndexMapping(srcDf, srcColumnName)
+    val srcIndexMapping =
+      constructVertexIndexMapping(srcDf, srcColumnName, strategy)
     generateSrcIndexForEdgesFromMapping(edgeDf, srcColumnName, srcIndexMapping)
   }
 
   def generateDstIndexForEdges(
       edgeDf: DataFrame,
       dstColumnName: String
+  ): DataFrame = generateDstIndexForEdges(edgeDf, dstColumnName, Positional)
+
+  def generateDstIndexForEdges(
+      edgeDf: DataFrame,
+      dstColumnName: String,
+      strategy: IdStrategy
   ): DataFrame = {
     val dstDf = edgeDf.select(col(s"`$dstColumnName`")).distinct()
-    val dstIndexMapping = constructVertexIndexMapping(dstDf, dstColumnName)
+    val dstIndexMapping =
+      constructVertexIndexMapping(dstDf, dstColumnName, strategy)
     generateDstIndexForEdgesFromMapping(edgeDf, dstColumnName, dstIndexMapping)
   }
 
@@ -202,13 +328,27 @@ object IndexGenerator {
       edgeDf: DataFrame,
       srcColumnName: String,
       dstColumnName: String
+  ): DataFrame =
+    generateSrcAndDstIndexUnitedlyForEdges(
+      edgeDf,
+      srcColumnName,
+      dstColumnName,
+      Positional
+    )
+
+  def generateSrcAndDstIndexUnitedlyForEdges(
+      edgeDf: DataFrame,
+      srcColumnName: String,
+      dstColumnName: String,
+      strategy: IdStrategy
   ): DataFrame = {
     val primaryKey = GeneralParams.primaryCol
     val vertexDf = edgeDf
       .select(col(s"`$srcColumnName`").as(primaryKey))
       .union(edgeDf.select(col(s"`$dstColumnName`").as(primaryKey)))
       .distinct()
-    val vertexIndexMapping = constructVertexIndexMapping(vertexDf, primaryKey)
+    val vertexIndexMapping =
+      constructVertexIndexMapping(vertexDf, primaryKey, strategy)
     generateSrcAndDstIndexForEdgesFromMapping(
       edgeDf,
       srcColumnName,
