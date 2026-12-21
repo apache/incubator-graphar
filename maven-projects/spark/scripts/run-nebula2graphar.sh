@@ -25,5 +25,5 @@ jar_file="${cur_dir}/../examples/target/graphar-spark-examples-0.13.0-SNAPSHOT-s
 vertex_chunk_size=100
 edge_chunk_size=1024
 file_type="parquet"
-spark-submit --class org.apache.graphar.example.Nebula2GraphAr ${jar_file} \
+spark-submit --class org.apache.graphar.spark.example.Nebula2GraphAr ${jar_file} \
     "/tmp/graphar/nebula2graphar" ${vertex_chunk_size} ${edge_chunk_size} ${file_type}

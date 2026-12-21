@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Bidnings to org.apache.graphar.graph."""
+"""Bidnings to org.apache.graphar.spark.graph."""
 
 from __future__ import annotations
 

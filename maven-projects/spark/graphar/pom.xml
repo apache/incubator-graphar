@@ -25,12 +25,14 @@
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.graphar</groupId>
-        <artifactId>spark</artifactId>
+        <artifactId>graphar-spark-parent</artifactId>
         <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
-    <artifactId>graphar-commons</artifactId>
+    <!-- e.g. graphar-spark-3.5_2.12; see the parent pom -->
+    <artifactId>graphar-spark-${spark.line}_${scala.binary.version}</artifactId>
     <packaging>jar</packaging>
+    <name>Apache GraphAr Spark</name>
     <dependencies>
         <dependency>
             <groupId>org.apache.graphar</groupId>
@@ -64,11 +66,6 @@
             <groupId>org.yaml</groupId>
             <artifactId>snakeyaml</artifactId>
             <version>2.0</version>
-        </dependency>
-        <dependency>
-            <groupId>org.scala-lang.modules</groupId>
-            <artifactId>scala-collection-compat_${scala.binary.version}</artifactId>
-            <version>2.14.0</version>
         </dependency>
         <dependency>
             <!-- used by the GraphX example in the tests -->
@@ -111,12 +108,18 @@
                 <artifactId>scala-maven-plugin</artifactId>
             </plugin>
             <plugin>
-                <groupId>org.scalatest</groupId>
-                <artifactId>scalatest-maven-plugin</artifactId>
+                <!-- semanticdb files are for scalafix, not for users of the jar -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>META-INF/semanticdb/**</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-shade-plugin</artifactId>
+                <groupId>org.scalatest</groupId>
+                <artifactId>scalatest-maven-plugin</artifactId>
             </plugin>
             <plugin>
                 <groupId>io.github.evis</groupId>

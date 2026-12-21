@@ -31,8 +31,9 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>spark</artifactId>
+    <artifactId>graphar-spark-parent</artifactId>
     <packaging>pom</packaging>
+    <name>Apache GraphAr Spark Parent</name>
 
     <!--
       GraphAr supports the Spark release lines that Apache Spark maintains
@@ -40,6 +41,12 @@
       patch release. One profile per line selects the Spark, Scala and Java
       versions and the shim sources in graphar/src/main/scala-spark-<shim>.
       The default profile is the 3.5 line.
+
+      Every line publishes its own artifacts, named after the Spark line and
+      the Scala binary version like other Spark libraries:
+        graphar-spark-<line>_<scala>          the library (thin jar)
+        graphar-spark-runtime-<line>_<scala>  the library with its
+                                              dependencies, for spark.jars
     -->
     <properties>
         <spark.version>3.5.10</spark.version>
@@ -47,6 +54,7 @@
         <scala.binary.version>2.12</scala.binary.version>
         <java.release>11</java.release>
         <spark.shim>3.5</spark.shim>
+        <spark.line>3.5</spark.line>
         <maven.compiler.release>${java.release}</maven.compiler.release>
         <semanticdb-scalac.version>4.17.4</semanticdb-scalac.version>
         <scala-maven-plugin.version>4.9.2</scala-maven-plugin.version>
@@ -67,9 +75,11 @@
                 <scala.binary.version>2.12</scala.binary.version>
                 <java.release>11</java.release>
                 <spark.shim>3.5</spark.shim>
+                <spark.line>3.5</spark.line>
             </properties>
             <modules>
                 <module>graphar</module>
+                <module>runtime</module>
                 <!-- the Neo4j and Nebula connectors are only available for Spark 3 -->
                 <module>examples</module>
             </modules>
@@ -82,9 +92,11 @@
                 <scala.binary.version>2.13</scala.binary.version>
                 <java.release>17</java.release>
                 <spark.shim>4</spark.shim>
+                <spark.line>4.1</spark.line>
             </properties>
             <modules>
                 <module>graphar</module>
+                <module>runtime</module>
             </modules>
         </profile>
         <profile>
@@ -95,9 +107,11 @@
                 <scala.binary.version>2.13</scala.binary.version>
                 <java.release>17</java.release>
                 <spark.shim>4</spark.shim>
+                <spark.line>4.2</spark.line>
             </properties>
             <modules>
                 <module>graphar</module>
+                <module>runtime</module>
             </modules>
         </profile>
         <profile>
@@ -108,9 +122,11 @@
                 <scala.binary.version>2.13</scala.binary.version>
                 <java.release>17</java.release>
                 <spark.shim>4</spark.shim>
+                <spark.line>4.3</spark.line>
             </properties>
             <modules>
                 <module>graphar</module>
+                <module>runtime</module>
             </modules>
         </profile>
     </profiles>
@@ -210,6 +226,14 @@
             </plugins>
         </pluginManagement>
         <plugins>
+            <plugin>
+                <!--
+                  Writes the installed and deployed poms with ${revision} and the
+                  artifactIds of the selected Spark line resolved.
+                -->
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+            </plugin>
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>

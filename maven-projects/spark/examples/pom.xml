@@ -25,7 +25,7 @@
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.graphar</groupId>
-        <artifactId>spark</artifactId>
+        <artifactId>graphar-spark-parent</artifactId>
         <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
@@ -36,10 +36,14 @@
     -->
     <artifactId>graphar-spark-examples</artifactId>
     <packaging>jar</packaging>
+    <properties>
+        <!-- runnable examples, not a library -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>org.apache.graphar</groupId>
-            <artifactId>graphar-commons</artifactId>
+            <artifactId>graphar-spark-${spark.line}_${scala.binary.version}</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

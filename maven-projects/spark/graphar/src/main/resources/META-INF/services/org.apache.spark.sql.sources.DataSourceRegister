@@ -17,4 +17,4 @@
 # under the License.
 #
 
-org.apache.graphar.connector.GraphArDataSource
+org.apache.graphar.spark.connector.GraphArDataSource

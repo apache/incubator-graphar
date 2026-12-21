@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Bindings to org.apache.graphar info classes."""
+"""Bindings to org.apache.graphar.spark info classes."""
 
 # because we are using type-hints, we need to define few custom TypeVar
 # to describe returns of classmethods;

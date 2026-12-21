@@ -54,18 +54,23 @@ GraphAr supports the Apache Spark release lines that are maintained upstream (se
 the latest patch release of each line. When a line reaches its end of life upstream, it is
 dropped from GraphAr; when a new line is released, it is added.
 
-| Maven profile | Spark | Scala | Java |
-|---------------|-------|-------|------|
-| `spark-3.5` (default) | 3.5.10 | 2.12 | 11+ (17 for the build) |
-| `spark-4.1` | 4.1.4 | 2.13 | 17+ |
-| `spark-4.2` | 4.2.1 | 2.13 | 17+ |
-| `spark-4.3` | 4.3.0 | 2.13 | 17+ |
+| Maven profile | Spark | Scala | Java | Artifacts (`org.apache.graphar`) |
+|---------------|-------|-------|------|-----------|
+| `spark-3.5` (default) | 3.5.10 | 2.12 | 11+ (17 for the build) | `graphar-spark-3.5_2.12`, `graphar-spark-runtime-3.5_2.12` |
+| `spark-4.1` | 4.1.4 | 2.13 | 17+ | `graphar-spark-4.1_2.13`, `graphar-spark-runtime-4.1_2.13` |
+| `spark-4.2` | 4.2.1 | 2.13 | 17+ | `graphar-spark-4.2_2.13`, `graphar-spark-runtime-4.2_2.13` |
+| `spark-4.3` | 4.3.0 | 2.13 | 17+ | `graphar-spark-4.3_2.13`, `graphar-spark-runtime-4.3_2.13` |
+
+`graphar-spark-*` is the library; it depends on the GraphAr Java SDK (`graphar-info`, `graphar-core`)
+like any other Maven dependency. `graphar-spark-runtime-*` bundles the library with the SDK and its
+other dependencies (relocated) for `spark.jars`, `spark-submit --jars` and PySpark; do not combine it
+with separate GraphAr SDK jars.
 
 The library uses the public Data Source V2 API and a few stable internals (the built-in file
 formats). Code that differs between Spark lines goes to `graphar/src/main/scala-spark-<shim>`
 (`3.5` or `4`), which the profile adds to the build.
 
-After compilation, a similar file *graphar-commons-x.x.x-SNAPSHOT-shaded.jar* is generated in the directory *spark/graphar/target/*. The examples (Neo4j, Nebula, LDBC sample) are built into *spark/examples/target/graphar-spark-examples-x.x.x-SNAPSHOT-shaded.jar* with the `spark-3.5` profile only, because the Neo4j and Nebula connectors they use are published for Spark 3 only.
+After compilation, the library is generated in *spark/graphar/target/*, for example as *graphar-spark-3.5_2.12-x.x.x-SNAPSHOT.jar* (the Spark line and the Scala binary version are part of the name), and the library with its dependencies, for `spark.jars`, `spark-submit` and PySpark, in *spark/runtime/target/*, for example as *graphar-spark-runtime-3.5_2.12-x.x.x-SNAPSHOT.jar*. The Scala API is in the package `org.apache.graphar.spark`. The examples (Neo4j, Nebula, LDBC sample) are built into *spark/examples/target/graphar-spark-examples-x.x.x-SNAPSHOT-shaded.jar* with the `spark-3.5` profile only, because the Neo4j and Nebula connectors they use are published for Spark 3 only.
 
 Please refer to the [building steps](https://github.com/apache/incubator-graphar/tree/main/spark) for more details.
 
@@ -297,12 +302,12 @@ The Spark library for GraphAr supports reading and writing data from/to cloud st
 - [AWS S3](https://spark.apache.org/docs/latest/cloud-integration.html)
 - [Aliyun OSS](https://hadoop.apache.org/docs/stable/hadoop-aliyun/tools/hadoop-aliyun/index.html)
 
-[test-graph-info]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TestGraphInfo.scala
-[test-index-generator]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TestIndexGenerator.scala
-[test-writer]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TestWriter.scala
-[test-reader]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TestReader.scala
-[test-graph-transformer]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TestGraphTransformer.scala
-[compute-example]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/ComputeExample.scala
-[transform-example]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/TransformExample.scala
-[neo4j2graphar]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/main/scala/org/apache/graphar/example/Neo4j2GraphAr.scala
-[graphar2neo4j]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/main/scala/org/apache/graphar/example/GraphAr2Neo4j.scala
+[test-graph-info]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TestGraphInfo.scala
+[test-index-generator]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TestIndexGenerator.scala
+[test-writer]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TestWriter.scala
+[test-reader]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TestReader.scala
+[test-graph-transformer]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TestGraphTransformer.scala
+[compute-example]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/ComputeExample.scala
+[transform-example]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/test/scala/org/apache/graphar/spark/TransformExample.scala
+[neo4j2graphar]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/main/scala/org/apache/graphar/spark/example/Neo4j2GraphAr.scala
+[graphar2neo4j]: https://github.com/apache/incubator-graphar/blob/main/maven-projects/spark/graphar/src/main/scala/org/apache/graphar/spark/example/GraphAr2Neo4j.scala
