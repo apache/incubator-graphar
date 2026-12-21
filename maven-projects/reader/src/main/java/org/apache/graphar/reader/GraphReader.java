@@ -105,6 +105,24 @@ public final class GraphReader {
     }
 
     /**
+     * Opens the {@code ordered_by_dest} adjacency of one declared edge type.
+     *
+     * @param srcType the source vertex type
+     * @param edgeType the edge type
+     * @param dstType the destination vertex type
+     * @return the edge reader for incoming edges
+     * @throws IllegalArgumentException if the edge type does not declare {@code ordered_by_dest}
+     */
+    public OrderedDestinationEdgeReader incomingEdges(
+            String srcType, String edgeType, String dstType) {
+        return new OrderedDestinationEdgeReader(
+                graphInfo.getEdgeInfo(srcType, edgeType, dstType),
+                datasetRoot,
+                storage,
+                physicalReader);
+    }
+
+    /**
      * Opens one declared vertex type.
      *
      * @param vertexType the vertex type
