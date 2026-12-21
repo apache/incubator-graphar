@@ -162,7 +162,7 @@ if (!report.isValid()) {
 }
 ```
 
-A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location.
+A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location. Offsets in an older layout, stored as INT32 or padded to the vertex chunk size, are reported as warnings: `issue.kind().isWarning()` is `true`, and the dataset stays valid.
 
 ## Coming from the FastFFI library
 
