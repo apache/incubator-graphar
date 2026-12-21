@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.apache.graphar.core.EdgeChunkPlacement;
+import org.apache.graphar.core.OffsetBuilder;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.type.AdjListType;
 
@@ -34,7 +36,7 @@ import org.apache.graphar.info.type.AdjListType;
  *
  * <p>Edges are collected into one spill file per edge chunk. A full chunk is written together with
  * its property chunks and deleted at once, so heap use does not depend on the chunk size. {@link
- * ChunkPlacement} decides where a row goes and {@link OffsetMaintainer} what the offsets are;
+ * EdgeChunkPlacement} decides where a row goes and {@link OffsetBuilder} what the offsets are;
  * {@link EdgeChunkWriter} does the physical writes.
  */
 final class EdgePartitionWriter implements Closeable {
@@ -45,11 +47,10 @@ final class EdgePartitionWriter implements Closeable {
     private final EdgeRecordCodec codec;
     private final EdgeChunkWriter chunks;
     private final ControlFiles files;
-    private final ChunkPlacement placement;
-    private final OffsetMaintainer offsets;
+    private final EdgeChunkPlacement placement;
+    private final OffsetBuilder offsets;
     private final Path offsetPath;
     private final DataOutputStream offsetOutput;
-    private long edgeCount;
     private Path chunkPath;
     private DataOutputStream chunkOutput;
 
@@ -71,28 +72,29 @@ final class EdgePartitionWriter implements Closeable {
         this.codec = codec;
         this.chunks = chunks;
         this.files = files;
-        this.placement = new ChunkPlacement(edgeInfo.getChunkSize());
+        this.placement = new EdgeChunkPlacement(edgeInfo.getChunkSize());
         this.offsetPath = workDirectory.resolve("offset-" + partition);
         this.offsetOutput = SpillFiles.create(offsetPath);
-        this.offsets = new OffsetMaintainer(firstVertex, endVertex, offsetOutput::writeLong);
+        this.offsets = new OffsetBuilder(firstVertex, endVertex, offsetOutput::writeLong);
     }
 
     void accept(EdgeRecord record) throws IOException {
         long vertex = layout.getAlignedBy().equals("src") ? record.source() : record.destination();
-        offsets.place(vertex, edgeCount);
+        offsets.place(vertex, placement.rowsPlaced());
         if (chunkOutput == null) {
             chunkPath = workDirectory.resolve("chunk-" + partition + "-" + placement.chunkIndex());
             chunkOutput = SpillFiles.create(chunkPath);
         }
         codec.write(chunkOutput, record);
-        edgeCount = Math.addExact(edgeCount, 1);
         if (placement.placeRow()) {
             flushChunk();
+            placement.nextChunk();
         }
     }
 
     long finish() throws IOException {
         flushChunk();
+        long edgeCount = placement.rowsPlaced();
         offsets.finish(edgeCount);
         offsetOutput.close();
         chunks.writeOffsets(partition, offsetPath, offsets.offsetCount());
@@ -128,6 +130,5 @@ final class EdgePartitionWriter implements Closeable {
             chunkPath = null;
             chunkOutput = null;
         }
-        placement.nextChunk();
     }
 }

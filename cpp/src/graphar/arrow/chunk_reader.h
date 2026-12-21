@@ -332,6 +332,20 @@ class AdjListArrowChunkReader {
   Result<IdType> GetRowNumOfChunk();
 
   /**
+   * @brief Get the neighbors of the given vertices in one call.
+   *
+   * The vertices may be given in any order and a vertex may appear more than
+   * once; every occurrence gets the complete answer. Only the offset rows and
+   * the adjacency chunks of the requested vertices are opened. See
+   * util::GetVertexNeighbors for details.
+   *
+   * @param ids the internal vertex ids to get the neighbors of.
+   * @return The neighbors of each vertex in ids, indexed like ids.
+   */
+  Result<std::vector<std::vector<IdType>>> GetNeighbors(
+      const std::vector<IdType>& ids) const noexcept;
+
+  /**
    * @brief Sets chunk position indicator to next chunk.
    *
    * @return Status: ok or EndOfChunk error if the reader is at the end of
@@ -422,6 +436,30 @@ class AdjListOffsetArrowChunkReader {
    * @brief Get the current offset chunk as arrow::Array.
    */
   Result<std::shared_ptr<arrow::Array>> GetChunk();
+
+  /**
+   * @brief Get the degree of the vertex with the specific internal id, read
+   *    from the two offsets that bound it. Only the offset chunk containing
+   *    the vertex is read; no adjacency chunk is read.
+   *
+   * @param id the internal vertex id.
+   * @return The number of edges of the vertex, or Status::IndexError if the
+   *    vertex id is out of range.
+   */
+  Result<IdType> GetDegree(IdType id) const noexcept;
+
+  /**
+   * @brief Get the degrees of the vertices in the range [begin, end), read
+   *    from the offset chunks. Only the offset chunks touched by the range
+   *    are read, each of them once; no adjacency chunk is read.
+   *
+   * @param begin the first internal vertex id of the range (inclusive).
+   * @param end the internal vertex id after the last one of the range
+   *    (exclusive).
+   * @return The number of edges of each vertex, indexed from begin.
+   */
+  Result<std::vector<IdType>> GetDegrees(IdType begin,
+                                         IdType end) const noexcept;
 
   /**
    * @brief Sets chunk position indicator to next chunk.
