@@ -32,8 +32,9 @@ import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
 /**
- * A closeable cursor over {@code ordered_by_source} topology rows. Each row is joined with the same
- * row of the selected edge property chunks, which GraphAr aligns with the adjacency list.
+ * A closeable cursor over ordered topology rows, either {@code ordered_by_source} or {@code
+ * ordered_by_dest}. Each row is joined with the same row of the selected edge property chunks,
+ * which GraphAr aligns with the adjacency list.
  */
 public final class EdgeCursor implements AutoCloseable {
     static final String SOURCE_COLUMN = "_graphArSrcIndex";
@@ -42,12 +43,15 @@ public final class EdgeCursor implements AutoCloseable {
     private final EdgeInfo edgeInfo;
     private final URI datasetRoot;
     private final PhysicalReader physicalReader;
+    private final AdjListType layout;
+    private final long chunkSize;
     private final List<Segment> segments;
-    private final Long source;
+    private final Long alignedVertex;
     private final List<PropertySelection> selections;
     private final List<ReadReport> reports = new ArrayList<>();
     private int segmentIndex;
     private AlignedRows rows;
+    private Segment segment;
     private GraphEdge current;
     private boolean closed;
 
@@ -55,14 +59,17 @@ public final class EdgeCursor implements AutoCloseable {
             EdgeInfo edgeInfo,
             URI datasetRoot,
             PhysicalReader physicalReader,
+            AdjListType layout,
             List<Segment> segments,
-            Long source,
+            Long alignedVertex,
             List<PropertySelection> selections) {
         this.edgeInfo = edgeInfo;
         this.datasetRoot = datasetRoot;
         this.physicalReader = physicalReader;
+        this.layout = layout;
+        this.chunkSize = OrderedEdgeLayoutReader.chunkSizeOf(edgeInfo, layout);
         this.segments = List.copyOf(segments);
-        this.source = source;
+        this.alignedVertex = alignedVertex;
         this.selections = selections;
     }
 
@@ -80,7 +87,8 @@ public final class EdgeCursor implements AutoCloseable {
                     close();
                     return false;
                 }
-                rows = open(segments.get(segmentIndex++));
+                segment = segments.get(segmentIndex++);
+                rows = open(segment);
                 continue;
             }
             if (!rows.next()) {
@@ -89,8 +97,28 @@ public final class EdgeCursor implements AutoCloseable {
                 finished.close();
                 continue;
             }
-            long edgeSource = source != null ? source : id(rows.value(0, 0), "source");
-            long destination = id(rows.value(0, source != null ? 0 : 1), "destination");
+            boolean bySource = layout == AdjListType.ordered_by_source;
+            long edgeSource;
+            long destination;
+            if (alignedVertex != null) {
+                long other = id(rows.value(0, 0), bySource ? "destination" : "source");
+                edgeSource = bySource ? alignedVertex : other;
+                destination = bySource ? other : alignedVertex;
+            } else {
+                edgeSource = id(rows.value(0, 0), "source");
+                destination = id(rows.value(0, 1), "destination");
+                long aligned = bySource ? edgeSource : destination;
+                if (aligned / chunkSize != segment.vertexChunk) {
+                    throw new IllegalArgumentException(
+                            "GraphAr "
+                                    + layout
+                                    + " row of vertex "
+                                    + aligned
+                                    + " is stored in partition "
+                                    + segment.vertexChunk
+                                    + ".");
+                }
+            }
             Map<String, Object> properties = new LinkedHashMap<>();
             for (int index = 0; index < selections.size(); index++) {
                 List<String> names = selections.get(index).names;
@@ -143,20 +171,21 @@ public final class EdgeCursor implements AutoCloseable {
                 DatasetUris.resolve(
                         datasetRoot,
                         edgeInfo.getAdjacentListChunkUri(
-                                AdjListType.ordered_by_source,
-                                segment.vertexChunk,
-                                segment.edgeChunk)));
+                                layout, segment.vertexChunk, segment.edgeChunk)));
         columns.add(
-                source != null
-                        ? List.of(DESTINATION_COLUMN)
-                        : List.of(SOURCE_COLUMN, DESTINATION_COLUMN));
+                alignedVertex == null
+                        ? List.of(SOURCE_COLUMN, DESTINATION_COLUMN)
+                        : List.of(
+                                layout == AdjListType.ordered_by_source
+                                        ? DESTINATION_COLUMN
+                                        : SOURCE_COLUMN));
         for (PropertySelection selection : selections) {
             uris.add(
                     DatasetUris.resolve(
                             datasetRoot,
                             edgeInfo.getPropertyGroupChunkUri(
                                     selection.group,
-                                    AdjListType.ordered_by_source,
+                                    layout,
                                     segment.vertexChunk,
                                     segment.edgeChunk)));
             columns.add(selection.names);

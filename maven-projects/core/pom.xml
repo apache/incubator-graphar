@@ -27,13 +27,12 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>graphar-root</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>graphar-core</artifactId>
     <packaging>jar</packaging>
-    <version>${graphar.version}</version>
     <name>graphar-core</name>
 
     <properties>
@@ -46,7 +45,7 @@
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-info</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>junit</groupId>

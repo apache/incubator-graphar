@@ -65,6 +65,34 @@ Result<std::vector<IdType>> GetVertexDegrees(
     const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
     AdjListType adj_list_type, IdType begin, IdType end) noexcept;
 
+/**
+ * @brief Get the neighbors of the given vertices in one call.
+ *
+ * The vertices may be given in any order and a vertex may appear more than
+ * once; result[i] holds the neighbors of vids[i] in adjacency order and every
+ * occurrence of a vertex gets the complete answer.
+ *
+ * Only the vertex count file, the offset rows bounding the requested vertices
+ * of each touched vertex chunk, and the adjacency chunks holding the requested
+ * neighbors are read. The offsets of a vertex chunk are read once for all the
+ * requested vertices in it, and contiguous neighbor ranges of the requested
+ * vertices are merged into a single read. No offset row or adjacency chunk
+ * holding only unrequested vertices is opened. An empty request reads no file.
+ * Every vertex id is checked against the vertex count before any offset or
+ * adjacency chunk is read.
+ *
+ * @param edge_info edge info
+ * @param prefix prefix of the payload files
+ * @param adj_list_type adj list type, must be ordered_by_source or
+ *        ordered_by_dest
+ * @param vids the vertex ids to get the neighbors of
+ *
+ * @return the neighbors of each vertex in vids, indexed like vids
+ */
+Result<std::vector<std::vector<IdType>>> GetVertexNeighbors(
+    const std::shared_ptr<EdgeInfo>& edge_info, const std::string& prefix,
+    AdjListType adj_list_type, const std::vector<IdType>& vids) noexcept;
+
 Result<IdType> GetVertexChunkNum(
     const std::string& prefix,
     const std::shared_ptr<VertexInfo>& vertex_info) noexcept;

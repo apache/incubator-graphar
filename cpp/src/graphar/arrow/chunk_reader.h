@@ -332,6 +332,20 @@ class AdjListArrowChunkReader {
   Result<IdType> GetRowNumOfChunk();
 
   /**
+   * @brief Get the neighbors of the given vertices in one call.
+   *
+   * The vertices may be given in any order and a vertex may appear more than
+   * once; every occurrence gets the complete answer. Only the offset rows and
+   * the adjacency chunks of the requested vertices are opened. See
+   * util::GetVertexNeighbors for details.
+   *
+   * @param ids the internal vertex ids to get the neighbors of.
+   * @return The neighbors of each vertex in ids, indexed like ids.
+   */
+  Result<std::vector<std::vector<IdType>>> GetNeighbors(
+      const std::vector<IdType>& ids) const noexcept;
+
+  /**
    * @brief Sets chunk position indicator to next chunk.
    *
    * @return Status: ok or EndOfChunk error if the reader is at the end of

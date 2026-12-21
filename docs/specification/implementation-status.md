@@ -16,13 +16,13 @@ All libraries currently follow version 1.0.0 of the GraphAr format.
 | Float                 | ✓   | ✓    | ✓     | ✓      |
 | Double                | ✓   | ✓    | ✓     | ✓      |
 | String                | ✓   | ✓    | ✓     | ✓      |
-| Date                  | ✓   |      |       |        |
-| Timestamp             | ✓   |      |       |        |
+| Date                  | ✓   | ✓    |       |        |
+| Timestamp             | ✓   | ✓    |       |        |
 | Time                  |     |      |       |        |
 
 | Data type (nested)    | C++ | Java | Scala | Python |
 | --------------------- | --- | ---- | ----- | ------ |
-| List (*)              | ✓   |      |       |        |
+| List (*)              | ✓   | ✓    |       |        |
 
 :::note
 
@@ -34,9 +34,9 @@ All libraries currently follow version 1.0.0 of the GraphAr format.
 
 | Format                      | C++     | Java    | Scala | Python     |
 |-----------------------------|---------|---------|-------|------------|
-| CSV                         | R/W     | R (1)   | R/W   | R/W (2)    |
-| ORC                         | R/W     | R (1)   | R/W   | R/W (2)    |
-| Parquet                     | R/W     | R (1)   | R/W   | R/W (2)    |
+| CSV                         | R/W     |         | R/W   | R/W (2)    |
+| ORC                         | R/W     |         | R/W   | R/W (2)    |
+| Parquet                     | R/W     | R/W     | R/W   | R/W (2)    |
 | JSON                        | R       |         | R/W   | R/W (2)    |
 | Avro                        |         |         |       |            |
 | HDF5                        |         |         |       |            |
@@ -52,7 +52,7 @@ Supported compression methods for the file formats:
 
 | Compression                 | C++     | Java    | Scala | Python     |
 |-----------------------------|---------|---------|-------|------------|
-| ZSTD (*)                    | ✓       | ✓       | ✓     | ✓          |
+| ZSTD (*)                    | ✓       | R       | ✓     | ✓          |
 
 :::note
 
@@ -65,16 +65,16 @@ Supported compression methods for the file formats:
 | Property feature  | C++   | Java  | Scala |   Python   |
 |-------------------|-------|-------|-------|------------|
 | primary key       | ✓     | ✓     | ✓     | ✓          |
-| nullable          | ✓     |       | ✓     | ✓          |
+| nullable          | ✓     | ✓     | ✓     | ✓          |
 
 Supported operations in Property:
 
 | Property operation| C++   | Java  | Scala |   Python   |
 |-------------------|-------|-------|-------|------------|
-| create            | ✓     | ✓ (1) | ✓     | ✓ (2)      |
-| get_name          | ✓     | ✓ (1) | ✓     | ✓ (2)      |
-| is_primary_key    | ✓     | ✓ (1) | ✓     | ✓ (2)      |
-| is_nullable       | ✓     |       | ✓     | ✓ (2)      |
+| create            | ✓     | ✓     | ✓     | ✓ (2)      |
+| get_name          | ✓     | ✓     | ✓     | ✓ (2)      |
+| is_primary_key    | ✓     | ✓     | ✓     | ✓ (2)      |
+| is_nullable       | ✓     | ✓     | ✓     | ✓ (2)      |
 
 ## Property Group
 
@@ -84,10 +84,10 @@ Supported operations in Property:
 | add property      | ✓     | ✓      | ✓     | ✓          |
 | remove property   | ✓     |        |       |            |
 | get properties    | ✓     | ✓      | ✓     | ✓          |
-| check property    | ✓     | ✓      |       |            |
+| check property    | ✓     |        |       |            |
 | get file type     | ✓     | ✓      | ✓     | ✓          |
 | get path prefix   | ✓     | ✓      | ✓     | ✓          |
-| check validation  | ✓     |        |       |            |
+| check validation  | ✓     | ✓      |       |            |
 
 ## Adjacency List
 
@@ -101,11 +101,11 @@ Supported operations in Adjacency List:
 
 | Adjacency List (operation) | C++   |Java (1)| Scala |  Python (2)|
 |-------------------|-------|--------|-------|------------|
-| create            | ✓     |        | ✓     | ✓          |
-| get adjacency type| ✓     |        | ✓     | ✓          |
-| get file type     | ✓     |        | ✓     | ✓          |
-| get path prefix   | ✓     |        | ✓     | ✓          |
-| check validation  | ✓     |        |       |            |
+| create            | ✓     | ✓      | ✓     | ✓          |
+| get adjacency type| ✓     | ✓      | ✓     | ✓          |
+| get file type     | ✓     | ✓      | ✓     | ✓          |
+| get path prefix   | ✓     | ✓      | ✓     | ✓          |
+| check validation  | ✓     | ✓      |       |            |
 
 ## Vertex
 
@@ -117,8 +117,8 @@ Vertex features:
 | tag               |       |       |       |            |
 | chunk based       | ✓     | ✓     | ✓     | ✓          |
 | property group    | ✓     | ✓     | ✓     | ✓          |
-| multi-label       | ✓     |       | ✓     |            |
-| multi-property    | ✓     |       |       |            |
+| multi-label       | ✓     | ✓     | ✓     |            |
+| multi-property    | ✓     | ✓     |       |            |
 
 :::note
 
@@ -133,13 +133,13 @@ Supported operations in Vertex Info:
 |-------------------|-------|--------|-------|------------|
 | create            | ✓     | ✓      | ✓     | ✓          |
 | add group         | ✓     | ✓      | ✓     | ✓          |
-| remove group      | ✓     |        |       |            |
+| remove group      | ✓     | ✓      |       |            |
 | get label         | ✓     | ✓      | ✓     | ✓          |
 | get chunk size    | ✓     | ✓      | ✓     | ✓          |
 | get groups        | ✓     | ✓      | ✓     | ✓          |
 | get path prefix   | ✓     | ✓      | ✓     | ✓          |
 | check property    | ✓     | ✓      | ✓     | ✓          |
-| check validation  | ✓     |        | ✓     | ✓          |
+| check validation  | ✓     | ✓      | ✓     | ✓          |
 | serialize         | ✓     | ✓      | ✓     | ✓          |
 | deserialize       | ✓     | ✓      | ✓     | ✓          |
 
@@ -161,7 +161,7 @@ Supported operations in Edge Info:
 |-------------------|-------|--------|-------|------------|
 | create            | ✓     | ✓      | ✓     | ✓          |
 | add group         | ✓     | ✓      | ✓     | ✓          |
-| remove group      | ✓     |        |       |            |
+| remove group      | ✓     | ✓      |       |            |
 | add adj list      | ✓     | ✓      | ✓     | ✓          |
 | remove adj list   | ✓     |        |       |            |
 | get label         | ✓     | ✓      | ✓     | ✓          |
@@ -176,7 +176,7 @@ Supported operations in Edge Info:
 | get file type     | ✓     | ✓      | ✓     | ✓          |
 | get path prefix   | ✓     | ✓      | ✓     | ✓          |
 | is directed       | ✓     | ✓      | ✓     | ✓          |
-| check validation  | ✓     |        | ✓     | ✓          |
+| check validation  | ✓     | ✓      | ✓     | ✓          |
 | serialize         | ✓     | ✓      | ✓     | ✓          |
 | deserialize       | ✓     | ✓      | ✓     | ✓          |
 
@@ -192,7 +192,7 @@ Supported operations in Edge Info:
 |-------------------|-------|-------|-------|------------|
 | labeled vertex (with property)    | ✓     | ✓     | ✓     | ✓          |
 | labeled edge (with property)     | ✓     | ✓     | ✓     | ✓          |
-| extra info        | ✓     |       |       |            |
+| extra info        | ✓     | ✓     |       |            |
 
 Supported operations in Graph Info:
 
@@ -208,14 +208,14 @@ Supported operations in Graph Info:
 | get edge          | ✓     | ✓      | ✓     | ✓          |
 | add extra info    |       |        |       |            |
 | remove extra info |       |        |       |            |
-| get extra info    | ✓     |        |       |            |
-| check validation  | ✓     |        |       |            |
+| get extra info    | ✓     | ✓      |       |            |
+| check validation  | ✓     | ✓      |       |            |
 | serialize         | ✓     | ✓      | ✓     | ✓          |
 | deserialize       | ✓     | ✓      | ✓     | ✓          |
 
 :::note
 
-- \(1) Through fastFFI bindings to the GraphAr C++ library.
+- \(1) The pure Java SDK (`maven-projects/info`, `core`, `reader`, `writer` and `validator`). The fastFFI bindings to the GraphAr C++ library in `maven-projects/java` are deprecated and not covered here.
 
 - \(2) Through py4j bindings to the GraphAr Spark library.
 
@@ -229,7 +229,7 @@ Supported operations in Graph Info:
 
 | GraphAr Java Version | Java | Maven | Format Version |
 |----------------------|------|-------|----------------|
-| 0.1.0                | 1.8  | 3.6+  | 1.0.0          |
+| 0.13.0 (unreleased)  | 11+  | 3.6+  | 1.0.0          |
 
 | GraphAr Spark Version | Apache Spark Version | Scala Version | Java Version | Hadoop Version | Format Version |
 |-----------------------|----------------------|---------------|--------------|----------------|----------------|

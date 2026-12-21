@@ -731,6 +731,11 @@ Result<IdType> AdjListArrowChunkReader::GetRowNumOfChunk() {
   return chunk_table_->num_rows();
 }
 
+Result<std::vector<std::vector<IdType>>> AdjListArrowChunkReader::GetNeighbors(
+    const std::vector<IdType>& ids) const noexcept {
+  return util::GetVertexNeighbors(edge_info_, prefix_, adj_list_type_, ids);
+}
+
 Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
     const std::shared_ptr<EdgeInfo>& edge_info, AdjListType adj_list_type,
     const std::string& prefix) {
