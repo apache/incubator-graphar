@@ -32,6 +32,7 @@ import org.apache.graphar.info.`type`.{AdjListType => SdkAdjListType}
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.Path
 import org.apache.spark.TaskContext
+import org.apache.spark.broadcast.Broadcast
 import org.apache.spark.internal.Logging
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.catalyst.InternalRow
@@ -580,9 +581,48 @@ private[connector] class EdgeGroupWrite(
     private val groupProjections =
       groupSchemas.map(Projections.columns(inputSchema, _, timeZone))
 
+    /**
+     * The edge counts of the parts of the existing adjacency list, which a
+     * write of property groups alone must match. Read on the driver before any
+     * task starts and broadcast to the tasks.
+     */
+    private var existingCounts: Option[Broadcast[Array[Long]]] = None
+
+    private def readExistingCounts(): Array[Long] = {
+      val countPath = target.vertexCountPath
+      if (!Files.exists(countPath, conf)) {
+        throw new IllegalStateException(
+          s"${target.name} has no complete adjacency list ($countPath is " +
+            "missing); write the adjacency list before its property groups."
+        )
+      }
+      val existing = Files.readLong(countPath, conf)
+      if (existing != alignedVertexCount) {
+        throw new IllegalStateException(
+          s"The adjacency list of ${target.name} was written for $existing " +
+            s"vertices, not $alignedVertexCount."
+        )
+      }
+      val parts =
+        ChunkMath.chunkCount(alignedVertexCount, target.alignedChunkSize)
+      Parallel
+        .map(0L until parts)(p => Files.readLong(target.edgeCountPath(p), conf))
+        .toArray
+    }
+
+    private def releaseExistingCounts(): Unit = {
+      existingCounts.foreach(_.destroy())
+      existingCounts = None
+    }
+
     override def createBatchWriterFactory(
         physical: PhysicalWriteInfo
     ): DataWriterFactory = {
+      if (!writeAdjList && existingCounts.isEmpty) {
+        existingCounts = Some(
+          spark.sparkContext.broadcast(readExistingCounts())
+        )
+      }
       val args = EdgeWriterArgs(
         ShippedEdgeInfo(target.info.dump()),
         target.root,
@@ -599,7 +639,8 @@ private[connector] class EdgeGroupWrite(
         groupSpecs,
         groupProjections,
         new SerializableConf(conf),
-        writeId
+        writeId,
+        existingCounts
       )
       new DataWriterFactory {
         override def createWriter(
@@ -609,7 +650,11 @@ private[connector] class EdgeGroupWrite(
       }
     }
 
-    override def commit(messages: Array[WriterCommitMessage]): Unit = {
+    override def commit(messages: Array[WriterCommitMessage]): Unit =
+      try commitLayout(messages)
+      finally releaseExistingCounts()
+
+    private def commitLayout(messages: Array[WriterCommitMessage]): Unit = {
       val counts = GraphArCommitMessage.of(messages).flatMap(_.partEdgeCounts)
       counts.groupBy(_._1).foreach {
         case (part, cs) if cs.length > 1 =>
@@ -629,6 +674,8 @@ private[connector] class EdgeGroupWrite(
         )
       }
       val seen = counts.map(_._1).toSet
+      existingCounts.foreach(e => checkExistingCounts(counts.toMap, e.value))
+      checkEntries(GraphArCommitMessage.of(messages), counts.toMap)
       // everything is validated; from here on the layout is replaced
       val empty =
         if (writeAdjList) {
@@ -646,6 +693,102 @@ private[connector] class EdgeGroupWrite(
       }
       // The vertex count of the layout is written last and marks it complete.
       if (writeAdjList) Files.writeLong(countPath, alignedVertexCount, conf)
+    }
+
+    /**
+     * Fails when the edge counts of the written property groups differ from the
+     * edge counts of the existing adjacency list; parts that no task wrote have
+     * no edges.
+     */
+    private def checkExistingCounts(
+        written: Map[Long, Long],
+        existing: Array[Long]
+    ): Unit = {
+      val diverged = existing.indices.filter { p =>
+        written.getOrElse(p.toLong, 0L) != existing(p)
+      }
+      if (diverged.nonEmpty) {
+        val shown = diverged.take(10).map { p =>
+          s"part $p: ${written.getOrElse(p.toLong, 0L)} written, " +
+            s"${existing(p)} in the adjacency list"
+        }
+        throw new IllegalStateException(
+          s"The property groups of ${target.name} do not match its " +
+            s"adjacency list in ${diverged.size} parts (" +
+            shown.mkString("; ") +
+            (if (diverged.size > shown.size) "; ..." else "") +
+            "). Write the groups from the same edges as the adjacency list."
+        )
+      }
+    }
+
+    /**
+     * Fails when the files the tasks report do not add up to the edge counts of
+     * their parts: every file kind of a part with edges has the chunks 0 to
+     * k-1, all but the last full, holding the edges of the part, and every
+     * offset chunk has one row per vertex of the part plus one.
+     */
+    private def checkEntries(
+        messages: Array[GraphArCommitMessage],
+        counts: Map[Long, Long]
+    ): Unit = {
+      val entries = messages.flatMap(_.entries)
+      def fail(message: String): Nothing =
+        throw new IllegalStateException(s"${target.name}: $message")
+      entries.filter(_.kind == GraphArFileEntry.Offset).foreach { e =>
+        val width = ChunkMath.chunkWidth(
+          alignedVertexCount,
+          target.alignedChunkSize,
+          e.chunk
+        )
+        if (e.rowCount != width + 1) {
+          fail(
+            s"the offsets of part ${e.chunk} have ${e.rowCount} rows, " +
+              s"expected ${width + 1}."
+          )
+        }
+      }
+      val kinds = (if (writeAdjList) 1 else 0) + target.groups.size
+      val chunks = entries
+        .filter(_.kind != GraphArFileEntry.Offset)
+        .groupBy(_.chunk)
+      counts.foreach { case (part, edges) =>
+        val files = chunks.getOrElse(part, Array.empty[GraphArFileEntry])
+        val byKind = files.groupBy(e => (e.kind, e.group))
+        if (edges > 0 && byKind.size != kinds) {
+          fail(
+            s"part $part has $edges edges in ${byKind.size} of $kinds " +
+              "file kinds."
+          )
+        }
+        byKind.foreach { case ((kind, group), cs) =>
+          val sorted = cs.sortBy(_.edgeChunk)
+          val name = Option(group).fold(kind)(g => s"$kind $g")
+          if (sorted.map(_.edgeChunk).toSeq != (0L until sorted.length)) {
+            fail(
+              s"the $name chunks of part $part are " +
+                sorted.map(_.edgeChunk).mkString(", ") + "."
+            )
+          }
+          if (!sorted.init.forall(_.rowCount == target.edgeChunkSize)) {
+            fail(s"a $name chunk of part $part before the last is not full.")
+          }
+          val rows = sorted.map(_.rowCount).sum
+          if (rows != edges) {
+            fail(
+              s"the $name chunks of part $part hold $rows rows, but the " +
+                s"part has $edges edges."
+            )
+          }
+        }
+      }
+      val unreported = chunks.keySet.diff(counts.keySet)
+      if (unreported.nonEmpty) {
+        fail(
+          s"parts ${unreported.toSeq.sorted.mkString(", ")} have chunks but " +
+            "no edge count."
+        )
+      }
     }
 
     /**
@@ -716,6 +859,7 @@ private[connector] class EdgeGroupWrite(
     }
 
     override def abort(messages: Array[WriterCommitMessage]): Unit = {
+      releaseExistingCounts()
       StagedCommit.discard(GraphArCommitMessage.staged(messages), conf)
       Parallel.map(ownedDirs) { case (dir, _) =>
         StagedCommit.tidy(dir, Set.empty, writeId, conf, None)
@@ -742,7 +886,8 @@ private[connector] case class EdgeWriterArgs(
     groupSpecs: Seq[FileWriterSpec],
     groupProjections: Seq[Seq[Expression]],
     conf: SerializableConf,
-    writeId: String
+    writeId: String,
+    existingCounts: Option[Broadcast[Array[Long]]]
 )
 
 /**
@@ -780,6 +925,12 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
 
   private def info: EdgeInfo = args.info.info
 
+  /** The edge counts of the existing adjacency list, for group-only writes. */
+  private lazy val existingCounts = args.existingCounts.map(_.value)
+
+  private def existingCount(part: Long): Option[Long] =
+    existingCounts.map(_(part.toInt))
+
   private val taskContext = TaskContexts.forTask(context, partitionId)
 
   override def write(row: InternalRow): Unit = {
@@ -814,6 +965,15 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
     if (rowPart != part) {
       finishPart()
       startPart(rowPart)
+    }
+    existingCount(part).foreach { expected =>
+      if (edges >= expected) {
+        throw new IllegalStateException(
+          s"Part $part of ${info.getConcat} has more edges than the " +
+            s"$expected of its adjacency list; write the property groups " +
+            "from the same edges as the adjacency list."
+        )
+      }
     }
     offsets.foreach(_.place(aligned, edges))
     if (chunkWriters.isEmpty) openChunk()
@@ -904,6 +1064,15 @@ private[connector] class EdgePartWriter(args: EdgeWriterArgs, partitionId: Int)
 
   private def finishPart(): Unit = {
     if (part < 0) return
+    existingCount(part).foreach { expected =>
+      if (edges != expected) {
+        throw new IllegalStateException(
+          s"Part $part of ${info.getConcat} has $edges edges, but its " +
+            s"adjacency list has $expected; write the property groups from " +
+            "the same edges as the adjacency list."
+        )
+      }
+    }
     if (chunkWriters.nonEmpty) closeChunk()
     offsets.foreach(_.finish(edges))
     offsetWriter.foreach { case (writer, path) =>

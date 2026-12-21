@@ -346,6 +346,61 @@ class TestGraphArDataSource extends BaseTestSuite {
     )
   }
 
+  test("edge groups written alone must match the adjacency list") {
+    val root = tempRoot()
+    val yaml = edgeYaml(4, 3)
+    val input = edges(25, 4, bySrc = true).cache()
+    def writeGroup(df: DataFrame): Unit =
+      writeEdges(
+        df,
+        root,
+        yaml,
+        "ordered_by_source",
+        25,
+        Map("propertyGroups" -> "weight", "writeAdjList" -> "false")
+      )
+
+    val noAdj = intercept[Exception](writeGroup(input))
+    assert(messages(noAdj).contains("no complete adjacency list"))
+
+    writeEdges(
+      input,
+      root,
+      yaml,
+      "ordered_by_source",
+      25,
+      Map("propertyGroups" -> "")
+    )
+    val layout = filesUnder(root)
+
+    // part 0 loses one edge: its task fails when the part ends
+    val fewer = input.filter(!(col(SrcIndex) === 0 && col("since") === 1))
+    val fewerError = intercept[Exception](writeGroup(fewer))
+    assert(messages(fewerError).contains("but its adjacency list has"))
+    assert(filesUnder(root) == layout)
+
+    // part 0 gains one edge: its task fails at the extra row
+    val extra = input.union(input.filter(col(SrcIndex) === 0).limit(1))
+    val extraError = intercept[Exception](writeGroup(extra))
+    assert(messages(extraError).contains("more edges than"))
+    assert(filesUnder(root) == layout)
+
+    // part 1 is missing: no task sees it, the driver fails before publishing
+    val missing = input.filter(col(VertexChunkIndex) =!= 1)
+    val missingError = intercept[Exception](writeGroup(missing))
+    assert(messages(missingError).contains("part 1: 0 written"))
+    assert(filesUnder(root) == layout)
+
+    writeGroup(input)
+    assert(
+      readEdges(root, yaml, "ordered_by_source")
+        .select(SrcIndex, DstIndex, "weight")
+        .collect()
+        .toSet ==
+        input.select(SrcIndex, DstIndex, "weight").collect().toSet
+    )
+  }
+
   test("edge index and aligned-vertex filters") {
     val root = tempRoot()
     val yaml = edgeYaml(4, 3)
