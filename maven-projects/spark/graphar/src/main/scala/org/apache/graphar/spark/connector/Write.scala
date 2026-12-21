@@ -588,13 +588,20 @@ private[connector] class EdgeGroupWrite(
      */
     private var existingCounts: Option[Broadcast[Array[Long]]] = None
 
-    private def readExistingCounts(): Array[Long] = {
+    /**
+     * Reads the edge counts of the existing adjacency list, or None when there
+     * is no complete one yet: groups may be written before the adjacency list
+     * (as the legacy writer API allows), and are then not checked.
+     */
+    private def readExistingCounts(): Option[Array[Long]] = {
       val countPath = target.vertexCountPath
       if (!Files.exists(countPath, conf)) {
-        throw new IllegalStateException(
+        logWarning(
           s"${target.name} has no complete adjacency list ($countPath is " +
-            "missing); write the adjacency list before its property groups."
+            "missing); the property groups are written without checking " +
+            "their edge counts against it."
         )
+        return None
       }
       val existing = Files.readLong(countPath, conf)
       if (existing != alignedVertexCount) {
@@ -605,9 +612,13 @@ private[connector] class EdgeGroupWrite(
       }
       val parts =
         ChunkMath.chunkCount(alignedVertexCount, target.alignedChunkSize)
-      Parallel
-        .map(0L until parts)(p => Files.readLong(target.edgeCountPath(p), conf))
-        .toArray
+      Some(
+        Parallel
+          .map(0L until parts)(p =>
+            Files.readLong(target.edgeCountPath(p), conf)
+          )
+          .toArray
+      )
     }
 
     private def releaseExistingCounts(): Unit = {
@@ -619,9 +630,8 @@ private[connector] class EdgeGroupWrite(
         physical: PhysicalWriteInfo
     ): DataWriterFactory = {
       if (!writeAdjList && existingCounts.isEmpty) {
-        existingCounts = Some(
-          spark.sparkContext.broadcast(readExistingCounts())
-        )
+        existingCounts =
+          readExistingCounts().map(spark.sparkContext.broadcast(_))
       }
       val args = EdgeWriterArgs(
         ShippedEdgeInfo(target.info.dump()),

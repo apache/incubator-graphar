@@ -360,8 +360,8 @@ class TestGraphArDataSource extends BaseTestSuite {
         Map("propertyGroups" -> "weight", "writeAdjList" -> "false")
       )
 
-    val noAdj = intercept[Exception](writeGroup(input))
-    assert(messages(noAdj).contains("no complete adjacency list"))
+    // without an adjacency list the groups are written unchecked
+    writeGroup(input.filter(col(VertexChunkIndex) =!= 1))
 
     writeEdges(
       input,
