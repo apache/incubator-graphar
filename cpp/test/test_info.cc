@@ -27,10 +27,40 @@
 #include "graphar/api/info.h"
 #include "graphar/fwd.h"
 #include "graphar/status.h"
+#include "graphar/yaml.h"
+#include "mini-yaml/yaml/Yaml.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 namespace graphar {
+
+TEST_CASE("Info YAML accepts empty strings and indentless sequences") {
+  auto result = Yaml::Load(R"(prefix: ''
+property_groups:
+- properties:
+  - name: id
+  - name: email
+  file_type: parquet
+- properties:
+  - name: age
+  file_type: csv
+version: gar/v1
+)");
+  REQUIRE(!result.has_error());
+  auto& yaml = *result.value();
+  REQUIRE(yaml["prefix"].As<std::string>().empty());
+  auto groups = yaml["property_groups"];
+  REQUIRE(groups.Size() == 2);
+  REQUIRE(groups[0]["properties"][1]["name"].As<std::string>() == "email");
+  REQUIRE(groups[0]["file_type"].As<std::string>() == "parquet");
+  REQUIRE(groups[1]["properties"][0]["name"].As<std::string>() == "age");
+  REQUIRE(yaml["version"].As<std::string>() == "gar/v1");
+
+  REQUIRE(!Yaml::Load("prefix: \"\"").has_error());
+  REQUIRE(Yaml::Load("prefix: 'unterminated").has_error());
+  REQUIRE(Yaml::Load("- item\nkey: value").has_error());
+  REQUIRE(Yaml::Load("key:\n  - item\n  other: value").has_error());
+}
 
 TEST_CASE_METHOD(GlobalFixture, "InfoVersion") {
   InfoVersion info_version(1);
