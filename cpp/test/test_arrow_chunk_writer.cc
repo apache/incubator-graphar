@@ -18,11 +18,17 @@
  */
 
 #include <parquet/types.h>
+#include <algorithm>
+#include <array>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <tuple>
+#include <vector>
 
 #include "arrow/api.h"
 #include "graphar/label.h"
@@ -41,8 +47,10 @@
 
 #include "./util.h"
 #include "graphar/api/arrow_writer.h"
+#include "graphar/api/high_level_writer.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace graphar {
 
@@ -195,6 +203,21 @@ TEST_CASE_METHOD(GlobalFixture, "TestVertexPropertyWriter") {
                                  ->GetProperties()
                                  .size()) +
                 1);
+    // type parquet, no option: ZSTD
+    maybe_writer =
+        VertexPropertyWriter::Make(vertex_info_parquet, "/tmp/no_option/");
+    REQUIRE(!maybe_writer.has_error());
+    REQUIRE(maybe_writer.value()->WriteTable(table, 0).ok());
+    std::unique_ptr<parquet::arrow::FileReader> no_option_reader;
+    REQUIRE(graphar::util::OpenParquetArrowReader(
+                "/tmp/no_option/vertex/person/firstName_lastName_gender/chunk0",
+                arrow::default_memory_pool(), &no_option_reader)
+                .ok());
+    REQUIRE(no_option_reader->parquet_reader()
+                ->metadata()
+                ->RowGroup(0)
+                ->ColumnChunk(0)
+                ->compression() == parquet::Compression::ZSTD);
     // type parquet
     auto options_parquet_Builder = WriterOptions::ParquetOptionBuilder(wopt);
     options_parquet_Builder.compression(arrow::Compression::type::UNCOMPRESSED);
@@ -297,6 +320,55 @@ TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriter") {
   auto edge_meta_csv = Yaml::LoadFile(edge_meta_file_csv).value();
   auto edge_info_csv = EdgeInfo::Load(edge_meta_csv).value();
   auto adj_list_type = AdjListType::ordered_by_source;
+
+  SECTION("TestEdgeChunkWriterLastOffsetChunk") {
+    // edges of vertex chunk 9, which holds the vertices 900 to 902
+    arrow::Int64Builder src_builder, dst_builder;
+    REQUIRE(src_builder.AppendValues({900, 900, 901, 902}).ok());
+    REQUIRE(dst_builder.AppendValues({0, 1, 2, 3}).ok());
+    auto edges = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64())}),
+        {src_builder.Finish().ValueOrDie(), dst_builder.Finish().ValueOrDie()});
+    auto read_offsets = [](const std::string& prefix) {
+      auto fs = arrow::fs::FileSystemFromUriOrPath(prefix).ValueOrDie();
+      auto input = fs->OpenInputStream(prefix +
+                                       "edge/person_knows_person/"
+                                       "ordered_by_source/offset/chunk9")
+                       .ValueOrDie();
+      auto parse_options = arrow::csv::ParseOptions::Defaults();
+      parse_options.delimiter = '|';
+      auto table = arrow::csv::TableReader::Make(
+                       arrow::io::default_io_context(), input,
+                       arrow::csv::ReadOptions::Defaults(), parse_options,
+                       arrow::csv::ConvertOptions::Defaults())
+                       .ValueOrDie()
+                       ->Read()
+                       .ValueOrDie();
+      return std::static_pointer_cast<arrow::Int64Array>(
+          table->column(0)->chunk(0));
+    };
+
+    // with the vertex count: one offset per vertex + 1
+    auto writer =
+        EdgeChunkWriter::Make(edge_info_csv, "/tmp/last_offset/", adj_list_type)
+            .value();
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(edges, 9, 0).ok());
+    auto offsets = read_offsets("/tmp/last_offset/");
+    REQUIRE(offsets->length() == 4);
+    for (int64_t i = 0; i < 4; i++) {
+      REQUIRE(offsets->Value(i) == std::vector<int64_t>{0, 2, 3, 4}[i]);
+    }
+
+    // without it: padded to the whole vertex chunk, as before
+    writer = EdgeChunkWriter::Make(edge_info_csv, "/tmp/padded_offset/",
+                                   adj_list_type)
+                 .value();
+    REQUIRE(writer->SortAndWriteAdjListTable(edges, 9, 0).ok());
+    REQUIRE(read_offsets("/tmp/padded_offset/")->length() == 101);
+  }
 
   SECTION("TestEdgeChunkWriterWithoutOption") {
     auto maybe_writer =
@@ -482,4 +554,137 @@ TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriter") {
 #endif
   }
 }
+TEST_CASE("TestSortedEdgeOrderIsDeterministic") {
+  const std::string prefix = "/tmp/sorted_edge_order/";
+  std::filesystem::remove_all(prefix);
+  const IdType vertex_num = 8, edge_num = 20000;
+  auto adj_list_type =
+      GENERATE(AdjListType::ordered_by_source, AdjListType::ordered_by_dest);
+  CAPTURE(AdjListTypeToString(adj_list_type));
+  auto property_group =
+      CreatePropertyGroup({Property("row", int64())}, FileType::PARQUET);
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", edge_num, vertex_num, vertex_num, true,
+      {CreateAdjacentList(adj_list_type, FileType::PARQUET)}, {property_group},
+      "edge/", InfoVersion::Parse("gar/v1").value());
+
+  std::vector<std::array<int64_t, 3>> rows;
+  for (int64_t row = 0; row < edge_num; ++row) {
+    rows.push_back({row * 7919 % vertex_num, row * row % 5, row});
+  }
+  auto expected = rows;
+  const bool by_source = adj_list_type == AdjListType::ordered_by_source;
+  std::stable_sort(expected.begin(), expected.end(),
+                   [by_source](const auto& a, const auto& b) {
+                     return by_source
+                                ? std::tie(a[0], a[1]) < std::tie(b[0], b[1])
+                                : std::tie(a[1], a[0]) < std::tie(b[1], b[0]);
+                   });
+
+  SECTION("EdgeChunkWriter") {
+    arrow::Int64Builder builders[3];
+    for (const auto& row : rows) {
+      for (int column = 0; column < 3; ++column) {
+        REQUIRE(builders[column].Append(row[column]).ok());
+      }
+    }
+    auto table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64()),
+             arrow::field("row", arrow::int64())}),
+        {builders[0].Finish().ValueOrDie(), builders[1].Finish().ValueOrDie(),
+         builders[2].Finish().ValueOrDie()});
+    table =
+        arrow::ConcatenateTables({table->Slice(0, 7000), table->Slice(7000)})
+            .ValueOrDie();
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, adj_list_type).value();
+    REQUIRE(writer->SortAndWriteAdjListTable(table, 0, 0).ok());
+    REQUIRE(
+        writer->SortAndWritePropertyTable(table, property_group, 0, 0).ok());
+  }
+
+  SECTION("EdgesBuilder") {
+    auto builder = builder::EdgesBuilder::Make(edge_info, prefix, adj_list_type,
+                                               vertex_num)
+                       .value();
+    for (const auto& row : rows) {
+      builder::Edge edge(row[0], row[1]);
+      edge.AddProperty("row", row[2]);
+      REQUIRE(builder->AddEdge(edge).ok());
+    }
+    REQUIRE(builder->Dump().ok());
+  }
+
+  auto fs = FileSystemFromUriOrPath(prefix).value();
+  auto adj_list =
+      fs->ReadFileToTable(
+            prefix + edge_info->GetAdjListFilePath(0, 0, adj_list_type).value(),
+            FileType::PARQUET)
+          .value();
+  auto properties =
+      fs->ReadFileToTable(prefix + edge_info
+                                       ->GetPropertyFilePath(
+                                           property_group, adj_list_type, 0, 0)
+                                       .value(),
+                          FileType::PARQUET)
+          .value();
+  REQUIRE(adj_list->num_rows() == edge_num);
+  REQUIRE(properties->num_rows() == edge_num);
+  auto values = [](const std::shared_ptr<arrow::Table>& table,
+                   const std::string& name) {
+    std::vector<int64_t> result;
+    for (const auto& chunk : table->GetColumnByName(name)->chunks()) {
+      auto array = std::static_pointer_cast<arrow::Int64Array>(chunk);
+      for (int64_t i = 0; i < array->length(); ++i) {
+        result.push_back(array->Value(i));
+      }
+    }
+    return result;
+  };
+  auto sources = values(adj_list, GeneralParams::kSrcIndexCol);
+  auto destinations = values(adj_list, GeneralParams::kDstIndexCol);
+  auto row_ids = values(properties, "row");
+  std::vector<std::array<int64_t, 3>> actual;
+  for (int64_t i = 0; i < edge_num; ++i) {
+    actual.push_back({sources[i], destinations[i], row_ids[i]});
+  }
+  const bool in_expected_order = actual == expected;
+  REQUIRE(in_expected_order);
+}
+
+TEST_CASE("TestSortPropertiesWithOneEndpointColumn") {
+  const std::string prefix = "/tmp/sorted_edge_one_endpoint/";
+  std::filesystem::remove_all(prefix);
+  auto property_group =
+      CreatePropertyGroup({Property("row", int64())}, FileType::PARQUET);
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", 8, 4, 4, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET)},
+      {property_group}, "edge/", InfoVersion::Parse("gar/v1").value());
+  arrow::Int64Builder source_builder, row_builder, expected_builder;
+  REQUIRE(source_builder.AppendValues({2, 0, 2, 0}).ok());
+  REQUIRE(row_builder.AppendValues({0, 1, 2, 3}).ok());
+  REQUIRE(expected_builder.AppendValues({1, 3, 0, 2}).ok());
+  auto table = arrow::Table::Make(
+      arrow::schema({arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+                     arrow::field("row", arrow::int64())}),
+      {source_builder.Finish().ValueOrDie(),
+       row_builder.Finish().ValueOrDie()});
+  auto writer =
+      EdgeChunkWriter::Make(edge_info, prefix, AdjListType::ordered_by_source)
+          .value();
+  REQUIRE(writer->SortAndWritePropertyTable(table, property_group, 0, 0).ok());
+
+  auto path = edge_info->GetPropertyFilePath(
+      property_group, AdjListType::ordered_by_source, 0, 0);
+  auto written = FileSystemFromUriOrPath(prefix)
+                     .value()
+                     ->ReadFileToTable(prefix + path.value(), FileType::PARQUET)
+                     .value();
+  arrow::ChunkedArray expected(expected_builder.Finish().ValueOrDie());
+  REQUIRE(written->GetColumnByName("row")->Equals(expected));
+}
+
 }  // namespace graphar

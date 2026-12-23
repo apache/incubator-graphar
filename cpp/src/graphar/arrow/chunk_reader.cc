@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -236,11 +237,13 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
 
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetChunkV2() {
+  if (property_group_->GetFileType() != FileType::PARQUET) {
+    return GetChunkV1();
+  }
   if (chunk_table_ == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
         vertex_info_->GetFilePath(property_group_, chunk_index_));
-    std::vector<int> column_indices = {};
     std::vector<std::string> property_names;
     if (!filter_options_.columns && !property_names_.empty()) {
       property_names = property_names_;
@@ -257,16 +260,14 @@ VertexPropertyArrowChunkReader::GetChunkV2() {
       }
     }
     for (const auto& col : property_names) {
-      auto field_index = schema_->GetFieldIndex(col);
-      if (field_index == -1) {
+      if (schema_->GetFieldIndex(col) == -1) {
         return Status::Invalid("Column ", col, " is not in select properties.");
       }
-      column_indices.push_back(field_index);
     }
     std::string path = prefix_ + chunk_file_path;
     GAR_ASSIGN_OR_RAISE(
         chunk_table_, fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                                           column_indices));
+                                           property_names));
     if (schema_ != nullptr && filter_options_.filter == nullptr) {
       GAR_RETURN_NOT_OK(
           CastTableWithSchema(chunk_table_, schema_, &chunk_table_));
@@ -730,6 +731,11 @@ Result<IdType> AdjListArrowChunkReader::GetRowNumOfChunk() {
   return chunk_table_->num_rows();
 }
 
+Result<std::vector<std::vector<IdType>>> AdjListArrowChunkReader::GetNeighbors(
+    const std::vector<IdType>& ids) const noexcept {
+  return util::GetVertexNeighbors(edge_info_, prefix_, adj_list_type_, ids);
+}
+
 Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
     const std::shared_ptr<EdgeInfo>& edge_info, AdjListType adj_list_type,
     const std::string& prefix) {
@@ -824,6 +830,24 @@ AdjListOffsetArrowChunkReader::GetChunk() {
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
   return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));
+}
+
+Result<IdType> AdjListOffsetArrowChunkReader::GetDegree(
+    IdType id) const noexcept {
+  if (id == std::numeric_limits<IdType>::max()) {
+    return Status::IndexError("Internal vertex id ", id,
+                              " is out of range of edge ",
+                              edge_info_->GetEdgeType(), " of adj list type ",
+                              AdjListTypeToString(adj_list_type_), ".");
+  }
+  GAR_ASSIGN_OR_RAISE(auto degrees, GetDegrees(id, id + 1));
+  return degrees[0];
+}
+
+Result<std::vector<IdType>> AdjListOffsetArrowChunkReader::GetDegrees(
+    IdType begin, IdType end) const noexcept {
+  return util::GetVertexDegrees(edge_info_, prefix_, adj_list_type_, begin,
+                                end);
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {

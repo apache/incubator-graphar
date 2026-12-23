@@ -22,35 +22,31 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Objects;
+import org.apache.graphar.core.ControlFileCodec;
 import org.apache.graphar.storage.InputFile;
 import org.apache.graphar.storage.SeekableInput;
 import org.apache.graphar.storage.Storage;
 
-/** Reads the fixed-width little-endian INT64 control files prescribed by GraphAr. */
+/** Reads GraphAr control files from storage and decodes them with {@link ControlFileCodec}. */
 final class ControlFileReader {
-    private static final int INT64_BYTES = Long.BYTES;
-
     private ControlFileReader() {}
 
     static long readNonNegativeLong(Storage storage, URI uri) throws IOException {
         Objects.requireNonNull(storage, "Storage cannot be null.");
         Objects.requireNonNull(uri, "Control file URI cannot be null.");
         InputFile file = storage.inputFile(uri);
-        if (file.size() != INT64_BYTES) {
+        try {
+            ControlFileCodec.checkSize(file.size());
+            byte[] bytes = new byte[ControlFileCodec.SIZE];
+            try (SeekableInput input = file.open()) {
+                input.readFully(ByteBuffer.wrap(bytes));
+            }
+            return ControlFileCodec.decode(bytes);
+        } catch (IllegalArgumentException exception) {
             throw new IllegalArgumentException(
-                    "GraphAr control file must contain exactly one INT64: " + uri);
+                    "Invalid GraphAr control file " + uri + ": " + exception.getMessage(),
+                    exception);
         }
-        ByteBuffer bytes = ByteBuffer.allocate(INT64_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        try (SeekableInput input = file.open()) {
-            input.readFully(bytes);
-        }
-        long value = bytes.flip().getLong();
-        if (value < 0) {
-            throw new IllegalArgumentException(
-                    "GraphAr control file value must be non-negative: " + uri);
-        }
-        return value;
     }
 }

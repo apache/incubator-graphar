@@ -17,26 +17,21 @@
  * under the License.
  */
 
-#include <arrow/acero/api.h>
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
 #include <unordered_map>
 #include <utility>
 #include "arrow/api.h"
 #include "arrow/compute/api.h"
-#include "arrow/util/config.h"
-#include "graphar/fwd.h"
-#include "graphar/writer_util.h"
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 12000000
-#include "arrow/acero/exec_plan.h"
-#else
-#include "arrow/compute/exec/exec_plan.h"
-#endif
 #include "arrow/dataset/dataset.h"
 #include "arrow/dataset/file_base.h"
 #include "arrow/dataset/file_parquet.h"
 #include "arrow/dataset/plan.h"
 #include "arrow/dataset/scanner.h"
+#include "arrow/util/config.h"
+#include "graphar/fwd.h"
+#include "graphar/writer_util.h"
 
 #include "graphar/arrow/chunk_writer.h"
 #include "graphar/filesystem.h"
@@ -49,61 +44,6 @@
 
 namespace graphar {
 // common methods
-
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 12000000
-namespace arrow_acero_namespace = arrow::acero;
-#else
-namespace arrow_acero_namespace = arrow::compute;
-#endif
-
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 10000000
-using AsyncGeneratorType =
-    arrow::AsyncGenerator<std::optional<arrow::compute::ExecBatch>>;
-#else
-using AsyncGeneratorType =
-    arrow::AsyncGenerator<arrow::util::optional<arrow::compute::ExecBatch>>;
-#endif
-
-/**
- * @brief Execute a compute plan and collect the results as a table.
- *
- * @param exec_context The execution context.
- * @param plan The compute pan to execute.
- * @param schema The schema the input table.
- * @param sink_gen The async generator.
- */
-Result<std::shared_ptr<arrow::Table>> ExecutePlanAndCollectAsTable(
-    const arrow::compute::ExecContext& exec_context,
-    std::shared_ptr<arrow_acero_namespace::ExecPlan> plan,
-    std::shared_ptr<arrow::Schema> schema, AsyncGeneratorType sink_gen) {
-  // translate sink_gen (async) to sink_reader (sync)
-  std::shared_ptr<arrow::RecordBatchReader> sink_reader =
-      arrow_acero_namespace::MakeGeneratorReader(schema, std::move(sink_gen),
-                                                 exec_context.memory_pool());
-
-  // validate the ExecPlan
-  RETURN_NOT_ARROW_OK(plan->Validate());
-  //  start the ExecPlan
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 12000000
-  plan->StartProducing();  // arrow 12.0.0 or later return void, not Status
-#else
-  RETURN_NOT_ARROW_OK(plan->StartProducing());
-#endif
-
-  // collect sink_reader into a Table
-  std::shared_ptr<arrow::Table> response_table;
-  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
-      response_table, arrow::Table::FromRecordBatchReader(sink_reader.get()));
-
-  // Arrow 17 marks an already drained plan as cancelled when StopProducing is
-  // called. Newer Arrow versions retain the existing explicit shutdown.
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-  plan->StopProducing();
-#endif
-  // plan mark finished
-  RETURN_NOT_ARROW_OK(plan->finished().status());
-  return response_table;
-}
 
 // implementations for VertexPropertyChunkWriter
 
@@ -741,7 +681,9 @@ Status EdgeChunkWriter::WriteVerticesNum(const IdType& count,
   GAR_ASSIGN_OR_RAISE(auto suffix,
                       edge_info_->GetVerticesNumFilePath(adj_list_type_));
   std::string path = prefix_ + suffix;
-  return fs_->WriteValueToFile<IdType>(count, path);
+  GAR_RETURN_NOT_OK(fs_->WriteValueToFile<IdType>(count, path));
+  vertices_num_ = count;
+  return Status::OK();
 }
 
 Status EdgeChunkWriter::WriteOffsetChunk(
@@ -978,6 +920,10 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
   arrow::Int64Builder builder;
   IdType begin_index = vertex_chunk_index * vertex_chunk_size_,
          end_index = begin_index + vertex_chunk_size_;
+  if (vertices_num_ >= 0) {
+    // the last vertex chunk may hold fewer vertices: one offset per vertex + 1
+    end_index = std::min(end_index, vertices_num_);
+  }
   RETURN_NOT_ARROW_OK(builder.Append(0));
   std::vector<std::shared_ptr<arrow::Array>> arrays;
   std::vector<std::shared_ptr<arrow::Field>> schema_vector;
@@ -1025,28 +971,23 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
 Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::sortTable(
     const std::shared_ptr<arrow::Table>& input_table,
     const std::string& column_name) {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 21000000
-  RETURN_NOT_ARROW_OK(arrow::compute::Initialize());
-  arrow::dataset::internal::Initialize();
-#endif
-  auto exec_context = arrow::compute::default_exec_context();
-  auto plan = arrow_acero_namespace::ExecPlan::Make(exec_context).ValueOrDie();
-  auto table_source_options =
-      arrow_acero_namespace::TableSourceNodeOptions{input_table};
-  auto source = arrow_acero_namespace::MakeExecNode("table_source", plan.get(),
-                                                    {}, table_source_options)
-                    .ValueOrDie();
-  AsyncGeneratorType sink_gen;
-  RETURN_NOT_ARROW_OK(
-      arrow_acero_namespace::MakeExecNode(
-          "order_by_sink", plan.get(), {source},
-          arrow_acero_namespace::OrderBySinkNodeOptions{
-              arrow::compute::SortOptions{{arrow::compute::SortKey{
-                  column_name, arrow::compute::SortOrder::Ascending}}},
-              &sink_gen})
-          .status());
-  return ExecutePlanAndCollectAsTable(*exec_context, plan,
-                                      input_table->schema(), sink_gen);
+  GAR_RETURN_NOT_OK(EnsureComputeInitialized());
+  std::vector<arrow::compute::SortKey> sort_keys = {
+      arrow::compute::SortKey(column_name)};
+  const std::string other_column = column_name == GeneralParams::kSrcIndexCol
+                                       ? GeneralParams::kDstIndexCol
+                                       : GeneralParams::kSrcIndexCol;
+  if (input_table->schema()->GetFieldIndex(other_column) != -1) {
+    sort_keys.emplace_back(other_column);
+  }
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+      auto indices,
+      arrow::compute::SortIndices(arrow::Datum(input_table),
+                                  arrow::compute::SortOptions(sort_keys)));
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+      auto sorted_table,
+      arrow::compute::Take(arrow::Datum(input_table), arrow::Datum(indices)));
+  return sorted_table.table();
 }
 
 Result<std::shared_ptr<EdgeChunkWriter>> EdgeChunkWriter::Make(

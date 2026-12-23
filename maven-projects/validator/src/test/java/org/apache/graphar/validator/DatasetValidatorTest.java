@@ -54,6 +54,10 @@ import org.junit.Test;
 public class DatasetValidatorTest {
     private static final Path FIXTURE =
             Path.of("..", "..", "testing", "ldbc_sample", "parquet").toAbsolutePath().normalize();
+    private static final Path MOVIE_GRAPH =
+            Path.of("..", "..", "testing", "neo4j", "MovieGraph.graph.yml")
+                    .toAbsolutePath()
+                    .normalize();
     private static final String ORDERED_SOURCE = "edge/person_knows_person/ordered_by_source/";
     private static final String UNORDERED_SOURCE = "edge/person_knows_person/unordered_by_source/";
 
@@ -218,6 +222,36 @@ public class DatasetValidatorTest {
 
         assertTrue(has(report, ValidationIssue.Kind.ROW_COUNT_MISMATCH));
         assertLocation(report, ORDERED_SOURCE + "offset/chunk0");
+    }
+
+    @Test
+    public void warnsAboutOffsetsWrittenByTheSparkLibrary() {
+        ValidationReport report =
+                new DatasetValidator(storage, reader)
+                        .validate(MOVIE_GRAPH.toUri(), new LocalFileSystemStringGraphInfoLoader());
+
+        assertTrue(report.toString(), report.isValid());
+        assertTrue(has(report, ValidationIssue.Kind.LEGACY_INT32_OFFSETS));
+        assertTrue(has(report, ValidationIssue.Kind.LEGACY_PADDED_OFFSETS));
+        assertTrue(report.issues().stream().allMatch(issue -> issue.kind().isWarning()));
+        for (ValidationIssue issue : report.issues()) {
+            assertTrue(issue.toString(), issue.location().getPath().contains("/offset/chunk"));
+        }
+    }
+
+    @Test
+    public void reportsLongOffsetChunkThatAssignsEdgesToMissingVertices() throws IOException {
+        Files.copy(
+                copy.resolve(ORDERED_SOURCE + "offset/chunk0"),
+                copy.resolve(ORDERED_SOURCE + "offset/chunk9"),
+                StandardCopyOption.REPLACE_EXISTING);
+
+        ValidationReport report = validate();
+
+        assertFalse(report.isValid());
+        assertTrue(has(report, ValidationIssue.Kind.ROW_COUNT_MISMATCH));
+        assertFalse(has(report, ValidationIssue.Kind.LEGACY_PADDED_OFFSETS));
+        assertLocation(report, ORDERED_SOURCE + "offset/chunk9");
     }
 
     @Test

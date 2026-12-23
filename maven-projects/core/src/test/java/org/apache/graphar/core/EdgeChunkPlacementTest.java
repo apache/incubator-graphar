@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.graphar.writer;
+package org.apache.graphar.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -26,10 +26,10 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-public class ChunkPlacementTest {
+public class EdgeChunkPlacementTest {
     @Test
     public void fillsEveryChunkToItsSizeBeforeOpeningTheNext() {
-        ChunkPlacement placement = new ChunkPlacement(2);
+        EdgeChunkPlacement placement = new EdgeChunkPlacement(2);
 
         assertFalse(placement.placeRow());
         assertTrue(placement.placeRow());
@@ -39,10 +39,29 @@ public class ChunkPlacementTest {
         assertEquals(1, placement.chunkIndex());
         assertEquals(0, placement.rowsInChunk());
         assertFalse(placement.placeRow());
+        assertEquals(3, placement.rowsPlaced());
+    }
+
+    @Test
+    public void rejectsAFullChunk() {
+        EdgeChunkPlacement placement = new EdgeChunkPlacement(1);
+        assertTrue(placement.placeRow());
+        assertThrows(IllegalStateException.class, placement::placeRow);
+    }
+
+    @Test
+    public void rejectsMovingPastAShortChunk() {
+        EdgeChunkPlacement placement = new EdgeChunkPlacement(2);
+        assertThrows(IllegalStateException.class, placement::nextChunk);
+
+        assertFalse(placement.placeRow());
+        assertThrows(IllegalStateException.class, placement::nextChunk);
+        assertEquals(0, placement.chunkIndex());
+        assertEquals(1, placement.rowsInChunk());
     }
 
     @Test
     public void rejectsANonPositiveChunkSize() {
-        assertThrows(IllegalArgumentException.class, () -> new ChunkPlacement(0));
+        assertThrows(IllegalArgumentException.class, () -> new EdgeChunkPlacement(0));
     }
 }

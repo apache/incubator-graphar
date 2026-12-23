@@ -144,16 +144,47 @@ Take the "person knows person" edges to illustrate. Suppose the vertex chunk siz
 
 > **Tip:** When the edge type is **ordered_by_source**, the sorted adjList table together with the offset table can be used as CSR, supporting the fast access of the outgoing edges for a given vertex. Similarly, a CSC view can be constructed by sorting the edges by destination and recording corresponding offsets, supporting the fast access of the incoming edges for a given vertex.
 
+#### Offset chunks
+
+Each vertex chunk of an **ordered_by_source** or **ordered_by_dest** adjacency list has exactly one offset chunk. For a vertex chunk that contains `n` vertices, the writer must follow these rules:
+
+- The offset chunk has `n + 1` rows. `n` is the actual number of vertices in the chunk, so the offset chunk of a partially filled last vertex chunk is shorter than the others. It is not padded to the vertex chunk size.
+- The offsets are stored as INT64, in one column named `_graphArOffset`.
+- The first offset is 0, the offsets never decrease, and the last offset equals the number of edges in this sub-logical-table.
+
+The edges of the vertex at position `i` of its chunk are the rows from `offset[i]` (included) to `offset[i + 1]` (excluded) of the sub-logical-table.
+
+For example, take 6 vertices with a vertex chunk size of 4. The last vertex chunk contains 2 vertices. If they have 2 edges and 1 edge, the last offset chunk is `[0, 2, 3]`.
+
+#### Vertex chunks without edges
+
+It is possible that no vertex of a vertex chunk has an edge of the given type and direction. For such a vertex chunk:
+
+- the edge count file is still written, with a value of 0;
+- for the ordered adjacency list types the offset chunk is still written, with `n + 1` zeros. The unordered types have no offset chunks;
+- the adjList chunks and the edge property chunks are not written.
+
+#### Reading older files
+
+Some existing datasets were written before these rules. To stay compatible with them, a reader should:
+
+- accept offsets stored as INT32;
+- accept a last offset chunk that is padded to the vertex chunk size plus one by repeating the last offset, such as `[0, 2, 3, 3, 3]` in the example above;
+- check vertex ids against the vertex count and not against the length of the offset chunk, because in a padded chunk a vertex that does not exist looks like a vertex without edges;
+- not expect adjList chunks or edge property chunks when the edge count is 0.
+
 ## Information files
 
 GraphAr uses two kinds of files to store a graph: a group of Yaml files to describe metadata information; and data files to store actual data for vertices and edges.  
+
+A reader must ignore the fields of a Yaml file that it does not know. This makes it possible to add optional fields to a format version. A change that older readers must not ignore requires a new format version, such as `gar/v2`.
 
 ### Graph Information File
 
 A graph information file which named "\<name\>.graph.yml" describes the meta information for a graph whose name is \<name\>. The content of this file includes:
 
 - the graph name;
-- the root directory path of the data files;
+- the root directory path of the data files (`prefix`). A relative path is resolved against the directory that contains the graph information file. If `prefix` is missing, it is that directory;
 - the vertex information and edge information files included;
 - the version of GraphAr.
 - extra information for the graph, could be used for user defined information.

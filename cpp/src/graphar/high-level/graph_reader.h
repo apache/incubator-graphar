@@ -216,7 +216,7 @@ class VertexIter {
       }
     }
 
-    return Vertex(cur_offset_, readers_);
+    return Vertex(id(), readers_);
   }
 
   /** Get the vertex id of the current offset. */
@@ -621,7 +621,7 @@ class EdgeIter {
         reader.next_chunk();
       }
     }
-    if (st.IsKeyError()) {
+    if (st.IsKeyError() || st.IsIndexError()) {
       st = adj_list_reader_.next_chunk();
       ++global_chunk_index_;
       ++vertex_chunk_index_;

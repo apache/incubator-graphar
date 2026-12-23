@@ -31,12 +31,12 @@ jobs:
     env:
       GAR_TEST_DATA: ${{ github.workspace }}/graphar-testing/
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Cache ccache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.ccache
         key: ${{ runner.os }}-nightly-ccache-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
@@ -57,6 +57,11 @@ jobs:
         popd
 
         git clone https://github.com/apache/incubator-graphar-testing.git $GAR_TEST_DATA --depth 1
+
+    - name: Install CMake below 4.5 (apache/arrow#55710)
+      run: |
+        pipx install 'cmake<4.5'
+        cmake --version
 
     - name: CMake-debug
       run: |

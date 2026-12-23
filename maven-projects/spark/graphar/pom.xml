@@ -27,19 +27,18 @@
     <parent>
         <groupId>org.apache.graphar</groupId>
         <artifactId>spark</artifactId>
-        <version>${graphar.version}</version>
+        <version>${revision}</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>graphar-commons</artifactId>
-    <version>${graphar.version}</version>
     <packaging>jar</packaging>
 
     <dependencies>
         <dependency>
             <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-datasources</artifactId>
-            <version>${graphar.version}</version>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.spark</groupId>

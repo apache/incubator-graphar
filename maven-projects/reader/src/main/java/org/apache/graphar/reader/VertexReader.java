@@ -23,9 +23,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 import org.apache.graphar.core.ChunkMath;
 import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.io.PhysicalReader;
@@ -117,6 +119,10 @@ public final class VertexReader {
                             + vertexInfo.getType()
                             + ".");
         }
+        return open(begin, endExclusive, selections);
+    }
+
+    private VertexCursor open(long begin, long endExclusive, List<PropertySelection> selections) {
         List<VertexCursor.Segment> segments = new ArrayList<>();
         if (!selections.isEmpty() && begin < endExclusive) {
             long chunkSize = vertexInfo.getChunkSize();
@@ -153,5 +159,54 @@ public final class VertexReader {
             }
             return cursor.vertex().properties();
         }
+    }
+
+    /**
+     * Reads the requested properties of several vertices. Vertices with consecutive IDs share one
+     * row range per chunk and property group; the vertex count is read once for the whole batch.
+     *
+     * @param vertexIds the vertex IDs, in any order; duplicates are read once
+     * @param properties the vertex property names to read; may be empty
+     * @return the property values of each vertex, in ascending ID order
+     * @throws IOException if a chunk cannot be read
+     * @throws IllegalArgumentException if an ID is negative or not below the vertex count, or if a
+     *     property is blank, duplicated or undeclared
+     */
+    public Map<Long, Map<String, Object>> properties(
+            Collection<Long> vertexIds, Collection<String> properties) throws IOException {
+        Objects.requireNonNull(vertexIds, "Vertex IDs cannot be null.");
+        List<PropertySelection> selections =
+                PropertySelection.select(vertexInfo.getPropertyGroups(), properties);
+        long count = vertexCount();
+        TreeSet<Long> selected = new TreeSet<>();
+        for (Long vertexId : vertexIds) {
+            Objects.requireNonNull(vertexId, "Vertex IDs cannot contain null.");
+            if (vertexId < 0 || vertexId >= count) {
+                throw new IllegalArgumentException(
+                        "Vertex ID "
+                                + vertexId
+                                + " is outside the "
+                                + count
+                                + " vertices of "
+                                + vertexInfo.getType()
+                                + ".");
+            }
+            selected.add(vertexId);
+        }
+        Map<Long, Map<String, Object>> result = new LinkedHashMap<>();
+        while (!selected.isEmpty()) {
+            long begin = selected.pollFirst();
+            long end = begin + 1;
+            while (!selected.isEmpty() && selected.first() == end) {
+                selected.pollFirst();
+                end++;
+            }
+            try (VertexCursor cursor = open(begin, end, selections)) {
+                while (cursor.next()) {
+                    result.put(cursor.vertex().id(), cursor.vertex().properties());
+                }
+            }
+        }
+        return result;
     }
 }

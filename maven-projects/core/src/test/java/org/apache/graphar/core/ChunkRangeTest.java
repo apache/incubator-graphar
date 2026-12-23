@@ -21,6 +21,7 @@ package org.apache.graphar.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -34,6 +35,23 @@ public class ChunkRangeTest {
         assertEquals(0L, ChunkMath.chunkCount(0L, 100L));
         assertEquals(3L, ChunkMath.chunkCount(201L, 100L));
         assertEquals(Long.MAX_VALUE, ChunkMath.chunkCount(Long.MAX_VALUE, 1L));
+    }
+
+    @Test
+    public void givesEveryChunkButTheLastAFullWidth() {
+        assertEquals(100L, ChunkMath.chunkWidth(201L, 100L, 0L));
+        assertEquals(100L, ChunkMath.chunkWidth(201L, 100L, 1L));
+        assertEquals(1L, ChunkMath.chunkWidth(201L, 100L, 2L));
+        assertEquals(100L, ChunkMath.chunkWidth(200L, 100L, 1L));
+        assertEquals(1L, ChunkMath.chunkWidth(Long.MAX_VALUE, 1L, Long.MAX_VALUE - 1));
+    }
+
+    @Test
+    public void rejectsChunkIndexesOutsideTheChunks() {
+        assertThrows(IllegalArgumentException.class, () -> ChunkMath.chunkWidth(201L, 100L, 3L));
+        assertThrows(IllegalArgumentException.class, () -> ChunkMath.chunkWidth(201L, 100L, -1L));
+        assertThrows(IllegalArgumentException.class, () -> ChunkMath.chunkWidth(0L, 100L, 0L));
+        assertThrows(IllegalArgumentException.class, () -> ChunkMath.chunkWidth(1L, 0L, 0L));
     }
 
     @Test
