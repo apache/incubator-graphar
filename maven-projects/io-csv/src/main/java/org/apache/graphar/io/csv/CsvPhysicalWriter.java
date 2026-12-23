@@ -106,6 +106,13 @@ public final class CsvPhysicalWriter implements PhysicalWriter {
                                 "A batch schema differs from the write schema.");
                     }
                     for (int row = 0; row < batch.rowCount(); row++) {
+                        if (fields.size() == 1) {
+                            text.write(
+                                    CsvValues.encodeOnly(
+                                            batch.column(0).getObject(row), fields.get(0)));
+                            text.write('\n');
+                            continue;
+                        }
                         for (int column = 0; column < fields.size(); column++) {
                             if (column > 0) {
                                 text.write(',');

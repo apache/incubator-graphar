@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.apache.graphar.io.BatchCursor;
 import org.apache.graphar.io.ColumnRef;
@@ -145,6 +146,58 @@ public class CsvPhysicalIoTest {
         assertEquals(
                 "_graphArVertexIndex,ts\n0,2010-03-12 08:30:15.120\n",
                 Files.readString(Path.of(uri), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void nullInTheOnlyColumnIsNotABlankLine() throws IOException {
+        for (ColumnType.Kind kind :
+                List.of(
+                        ColumnType.Kind.BOOLEAN,
+                        ColumnType.Kind.INT64,
+                        ColumnType.Kind.FLOAT64,
+                        ColumnType.Kind.DATE,
+                        ColumnType.Kind.TIMESTAMP_MILLIS)) {
+            Schema schema = new Schema(List.of(field("only", kind)));
+            URI uri = directory.resolve(kind + ".csv").toUri();
+            List<List<Object>> rows =
+                    List.of(Collections.singletonList(null), Collections.singletonList(null));
+
+            write(uri, schema, rows, WriteMode.CREATE_NEW);
+
+            assertEquals("only\n\"\"\n\"\"\n", Files.readString(Path.of(uri)));
+            assertEquals(rows, read(uri, schema));
+        }
+    }
+
+    @Test
+    public void nullStringInTheOnlyColumnIsRejected() throws IOException {
+        Schema schema = new Schema(List.of(field("only", ColumnType.Kind.STRING)));
+        URI uri = directory.resolve("only.csv").toUri();
+
+        IllegalArgumentException error =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                write(
+                                        uri,
+                                        schema,
+                                        List.of(Collections.singletonList(null)),
+                                        WriteMode.CREATE_NEW));
+        assertTrue(error.getMessage(), error.getMessage().contains("'only'"));
+
+        write(uri, schema, List.of(List.of("a"), List.of("")), WriteMode.OVERWRITE);
+        assertEquals(List.of(List.of("a"), List.of("")), read(uri, schema));
+    }
+
+    @Test
+    public void blankLineOfAOneColumnFileIsANullRow() throws IOException {
+        Schema schema = new Schema(List.of(field("only", ColumnType.Kind.INT64)));
+        Path path = directory.resolve("arrow.csv");
+        Files.writeString(path, "\"only\"\n1\n\n3\n");
+
+        assertEquals(
+                List.of(List.of(1L), Collections.singletonList(null), List.of(3L)),
+                read(path.toUri(), schema));
     }
 
     @Test

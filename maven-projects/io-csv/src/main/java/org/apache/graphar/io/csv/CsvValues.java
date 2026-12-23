@@ -36,10 +36,16 @@ import org.apache.graphar.io.Field;
  * for integers, {@code Float}, {@code Double}, {@code Boolean}, {@code String}, {@code LocalDate}
  * and {@code Instant}.
  *
- * <p>An unquoted empty field is a null. A quoted empty field is an empty string. Timestamps are
- * written as {@code yyyy-MM-dd HH:mm:ss.SSS} in UTC, which is what Arrow's CSV writer produces for
- * millisecond timestamps; reading also accepts a {@code T} separator, a missing fraction and a
- * trailing {@code Z}.
+ * <p>An unquoted empty field is a null. A quoted empty field is an empty string in a string column
+ * and a null in any other column.
+ *
+ * <p>In a file with one column an unquoted null would be a blank line, which Arrow and Spark skip,
+ * so every row after it would shift. Such a null is written as {@code ""} instead, which both read
+ * as a null; in a string column that would be an empty string, so it is rejected.
+ *
+ * <p>Timestamps are written as {@code yyyy-MM-dd HH:mm:ss.SSS} in UTC, which is what Arrow's CSV
+ * writer produces for millisecond timestamps; reading also accepts a {@code T} separator, a missing
+ * fraction and a trailing {@code Z}.
  */
 final class CsvValues {
     private static final DateTimeFormatter TIMESTAMP_OUT =
@@ -95,7 +101,7 @@ final class CsvValues {
      */
     static Object decode(String text, boolean quoted, Field field) {
         ColumnType.Kind kind = field.type().kind();
-        if (text.isEmpty() && !quoted) {
+        if (text.isEmpty() && (!quoted || kind != ColumnType.Kind.STRING)) {
             return null;
         }
         switch (kind) {
@@ -145,6 +151,26 @@ final class CsvValues {
             default:
                 return value.toString();
         }
+    }
+
+    /**
+     * Encodes the value of a row that has no other column.
+     *
+     * @throws IllegalArgumentException if the value is a null string, which has no spelling that
+     *     every reader counts as a row and reads as a null
+     */
+    static String encodeOnly(Object value, Field field) {
+        if (value != null) {
+            return encode(value, field.type());
+        }
+        if (field.type().kind() == ColumnType.Kind.STRING) {
+            throw new IllegalArgumentException(
+                    "CSV cannot hold a null in '"
+                            + field.name()
+                            + "', the only column of the file: the row would be a blank line,"
+                            + " which CSV readers skip.");
+        }
+        return "\"\"";
     }
 
     private static String quoteIfNeeded(String text) {
