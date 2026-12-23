@@ -822,18 +822,25 @@ AdjListOffsetArrowChunkReader::GetChunk() {
         edge_info_->GetAdjListOffsetFilePath(chunk_index_, adj_list_type_));
     std::string path = prefix_ + chunk_file_path;
     auto file_type = edge_info_->GetAdjacentList(adj_list_type_)->GetFileType();
-    GAR_ASSIGN_OR_RAISE(chunk_table_, fs_->ReadFileToTable(path, file_type));
+    GAR_ASSIGN_OR_RAISE(auto table, fs_->ReadFileToTable(path, file_type));
+    auto offset_type = table->column(0)->type();
+    if (offset_type->id() != arrow::Type::INT64 &&
+        offset_type->id() != arrow::Type::INT32) {
+      return Status::TypeError("The offset column of ", path,
+                               " must be int64 or int32, but got ",
+                               offset_type->ToString());
+    }
     // The offset file may be read as several chunks (e.g., a Parquet file with
     // several row groups), combine them once to return a contiguous array.
-    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(chunk_table_,
-                                         chunk_table_->CombineChunks());
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(table, table->CombineChunks());
     // Older files (e.g., the ones written by Spark) store the offsets as
     // int32, cast them so that the returned offsets are always int64.
-    if (chunk_table_->column(0)->type()->id() == arrow::Type::INT32) {
-      auto field = chunk_table_->field(0)->WithType(arrow::int64());
-      GAR_RETURN_NOT_OK(CastTableWithSchema(
-          chunk_table_, arrow::schema({field}), &chunk_table_));
+    if (offset_type->id() == arrow::Type::INT32) {
+      auto field = table->field(0)->WithType(arrow::int64());
+      GAR_RETURN_NOT_OK(
+          CastTableWithSchema(table, arrow::schema({field}), &table));
     }
+    chunk_table_ = table;
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
   return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));

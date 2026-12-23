@@ -1944,6 +1944,64 @@ TEST_CASE_METHOD(GlobalFixture, "Int32OffsetTest") {
   }
 }
 
+TEST_CASE_METHOD(GlobalFixture, "UnsupportedOffsetTypeTest") {
+  // copy the sample graph and store the offsets as double, which is not a
+  // supported offset type
+  namespace fs = std::filesystem;
+  std::string src_dir = test_data_dir + "/ldbc_sample/parquet";
+  fs::path dst_dir = fs::temp_directory_path() / "gar_unsupported_offset_type";
+  fs::remove_all(dst_dir);
+  fs::copy(src_dir, dst_dir, fs::copy_options::recursive);
+  arrow::DoubleBuilder builder;
+  REQUIRE(builder.AppendValues(std::vector<double>(101, 0)).ok());
+  auto offsets = builder.Finish().ValueOrDie();
+  auto table = arrow::Table::Make(
+      arrow::schema({arrow::field(GeneralParams::kOffsetCol, offsets->type())}),
+      {offsets});
+  for (const auto& layout : {"ordered_by_source", "ordered_by_dest"}) {
+    fs::path offset_dir =
+        dst_dir / "edge/person_knows_person" / layout / "offset";
+    for (const auto& entry : fs::directory_iterator(offset_dir)) {
+      auto output =
+          arrow::io::FileOutputStream::Open(entry.path().string()).ValueOrDie();
+      REQUIRE(parquet::arrow::WriteTable(*table, arrow::default_memory_pool(),
+                                         output, table->num_rows())
+                  .ok());
+      REQUIRE(output->Close().ok());
+    }
+  }
+
+  std::string src_type = "person", edge_type = "knows", dst_type = "person";
+  auto graph_info =
+      GraphInfo::Load((dst_dir / "ldbc_sample.graph.yml").string()).value();
+
+  SECTION("AdjListOffsetArrowChunkReader") {
+    auto reader = AdjListOffsetArrowChunkReader::Make(
+                      graph_info, src_type, edge_type, dst_type,
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->GetChunk().status().IsTypeError());
+    // the rejected chunk must not be kept
+    REQUIRE(reader->GetChunk().status().IsTypeError());
+  }
+
+  SECTION("EdgeIter") {
+    auto by_src =
+        EdgesCollection::Make(graph_info, src_type, edge_type, dst_type,
+                              AdjListType::ordered_by_source)
+            .value();
+    auto it = by_src->begin();
+    REQUIRE(!it.first_src(by_src->begin(), 0));
+    auto by_dst = EdgesCollection::Make(graph_info, src_type, edge_type,
+                                        dst_type, AdjListType::ordered_by_dest)
+                      .value();
+    it = by_dst->begin();
+    REQUIRE(!it.first_dst(by_dst->begin(), 0));
+  }
+
+  fs::remove_all(dst_dir);
+}
+
 TEST_CASE_METHOD(GlobalFixture, "EmptyChunkTest") {
   // read file and construct graph info
   std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
