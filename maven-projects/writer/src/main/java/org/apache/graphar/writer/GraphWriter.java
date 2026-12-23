@@ -116,10 +116,19 @@ public final class GraphWriter {
      * Writes the YAML files that describe this graph: one per vertex type, one per edge type, and
      * the graph file that refers to them.
      *
-     * <p>Vertex and edge files go to the locations that the graph metadata gives them, resolved
+     * <p>The files describe the dataset under this writer's dataset root. The graph {@code prefix}
+     * is the relative path from the graph file to that root, and is left out when the graph file is
+     * in the root.
+     *
+     * <p>A relative location that the graph metadata gives a vertex or edge file is resolved
      * against {@code graphYamlUri}. An absolute location, which a loaded graph has for every file,
-     * is used as it is. The graph file is written last. Call this method after the data is written:
-     * the graph file then marks a dataset that is ready to read.
+     * names a file of the loaded dataset and is not used: the file is written next to the graph
+     * file as {@code <type>.vertex.yml} or {@code <src>_<edge>_<dst>.edge.yml}. So metadata loaded
+     * from one dataset can be written to another without touching the first. To choose another
+     * place, give the graph info a relative location with {@code GraphInfo.setStoreUri}.
+     *
+     * <p>The graph file is written last. Call this method after the data is written: the graph file
+     * then marks a dataset that is ready to read.
      *
      * <p>With {@link WriteMode#CREATE_NEW} nothing is written when one of the files exists.
      *
@@ -140,7 +149,7 @@ public final class GraphWriter {
             throw new IllegalArgumentException(
                     "Graph YAML URI must name a file, not the directory " + graphUri + ".");
         }
-        new MetadataFiles(graphInfo, graphUri).writeTo(files, writeMode);
+        new MetadataFiles(graphInfo, datasetRoot, graphUri).writeTo(files, writeMode);
     }
 
     /**

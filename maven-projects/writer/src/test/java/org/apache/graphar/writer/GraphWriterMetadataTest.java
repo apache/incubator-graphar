@@ -34,14 +34,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
 import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.info.loader.impl.LocalFileSystemStringGraphInfoLoader;
+import org.apache.graphar.info.type.AdjListType;
 import org.apache.graphar.info.type.DataType;
 import org.apache.graphar.io.WriteMode;
+import org.apache.graphar.io.parquet.ParquetPhysicalReader;
 import org.apache.graphar.io.parquet.ParquetPhysicalWriter;
+import org.apache.graphar.reader.GraphReader;
 import org.apache.graphar.storage.InputFile;
 import org.apache.graphar.storage.OutputFile;
 import org.apache.graphar.storage.Storage;
@@ -75,6 +79,100 @@ public class GraphWriterMetadataTest {
         assertTrue(Files.exists(root.resolve("meta/types/person.yml")));
         assertTrue(Files.exists(root.resolve("shared/knows.yml")));
         assertSameGraph(graph, load(root.resolve("meta/tiny.graph.yml")));
+    }
+
+    @Test
+    public void prefixLeadsFromTheGraphFileToTheData() throws IOException {
+        String[][] cases = {
+            {"dataset/graph.yml", null},
+            {"dataset/meta/graph.yml", "../"},
+            {"dataset/a/b/graph.yml", "../../"},
+            {"graph.yml", "dataset/"},
+            {"other/graph.yml", "../dataset/"}
+        };
+        for (String[] item : cases) {
+            Path folderRoot = folder.newFolder().toPath();
+            Path root = folderRoot.resolve("dataset");
+            GraphInfo graph =
+                    graph(URI.create("./"), "person.vertex.yml", "person_knows_person.edge.yml");
+            URI graphYaml = folderRoot.resolve(item[0]).toUri();
+            GraphWriter writer = TestGraphs.writer(graph, root);
+            writer.writeEdges(
+                    "person",
+                    "knows",
+                    "person",
+                    AdjListType.ordered_by_source,
+                    5,
+                    List.of(TestGraphs.edgeOf(1, 2, "weight", 0.5)).iterator(),
+                    EdgeWriteOptions.defaults());
+
+            writer.writeMetadata(graphYaml);
+
+            String yaml = Files.readString(Path.of(graphYaml));
+            if (item[1] == null) {
+                assertFalse(yaml, yaml.contains("prefix"));
+            } else {
+                assertTrue(yaml, yaml.contains("prefix: " + item[1] + "\n"));
+            }
+            GraphReader reader =
+                    GraphReader.open(
+                            graphYaml,
+                            new LocalFileSystemStringGraphInfoLoader(),
+                            TestGraphs.STORAGE,
+                            new ParquetPhysicalReader(TestGraphs.STORAGE));
+            assertEquals(item[0], 1L, reader.edge("person", "knows", "person").degree(1));
+        }
+    }
+
+    @Test
+    public void metadataOfALoadedGraphDescribesTheNewDatasetAndLeavesTheOldOne()
+            throws IOException {
+        for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+            Path folderRoot = folder.newFolder().toPath();
+            Path oldRoot = folderRoot.resolve("old");
+            Path newRoot = folderRoot.resolve("new");
+            TestGraphs.writer(
+                            graph(oldRoot.toUri(), "types/person.yml", "types/knows.yml"), oldRoot)
+                    .writeMetadata(GRAPH_YAML);
+            Map<String, String> before = contents(oldRoot);
+            assertEquals(3, before.size());
+            GraphInfo loaded = load(oldRoot.resolve("tiny.graph.yml"));
+
+            new GraphWriter(
+                            loaded,
+                            newRoot.toUri(),
+                            TestGraphs.STORAGE,
+                            new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                            mode)
+                    .writeMetadata(GRAPH_YAML);
+
+            assertEquals(before, contents(oldRoot));
+            assertEquals(
+                    List.of("person.vertex.yml", "person_knows_person.edge.yml", "tiny.graph.yml"),
+                    TestGraphs.files(newRoot));
+            for (String yaml : contents(newRoot).values()) {
+                assertFalse(yaml, yaml.contains("old") || yaml.contains("file:"));
+            }
+            GraphInfo written = load(newRoot.resolve("tiny.graph.yml"));
+            assertEquals(newRoot, Path.of(written.getBaseUri()));
+            assertEquals(loaded.getEdgeInfos().get(0).dump(), written.getEdgeInfos().get(0).dump());
+        }
+    }
+
+    @Test
+    public void aRelativeStoreUriOverridesTheLocationOfALoadedGraph() throws IOException {
+        Path root = folder.getRoot().toPath();
+        TestGraphs.writer(graph(root.toUri(), "person.yml", "knows.yml"), root.resolve("old"))
+                .writeMetadata(GRAPH_YAML);
+        GraphInfo loaded = load(root.resolve("old/tiny.graph.yml"));
+        loaded.setStoreUri(loaded.getVertexInfos().get(0), URI.create("types/person.yml"));
+
+        TestGraphs.writer(loaded, root.resolve("new")).writeMetadata(GRAPH_YAML);
+
+        assertEquals(
+                List.of("person_knows_person.edge.yml", "tiny.graph.yml", "types/person.yml"),
+                TestGraphs.files(root.resolve("new")));
+        load(root.resolve("new/tiny.graph.yml"));
     }
 
     @Test
@@ -173,13 +271,21 @@ public class GraphWriterMetadataTest {
                 "gar/v1");
     }
 
+    private static Map<String, String> contents(Path root) throws IOException {
+        Map<String, String> contents = new TreeMap<>();
+        for (String file : TestGraphs.files(root)) {
+            contents.put(file, Files.readString(root.resolve(file)));
+        }
+        return contents;
+    }
+
     private static GraphInfo load(Path graphYaml) throws IOException {
         return new LocalFileSystemStringGraphInfoLoader().loadGraphInfo(graphYaml.toUri());
     }
 
     private static void assertSameGraph(GraphInfo expected, GraphInfo actual) {
+        assertEquals(Path.of(expected.getBaseUri()), Path.of(actual.getBaseUri()));
         assertEquals(expected.getName(), actual.getName());
-        assertEquals(expected.getPrefix(), actual.getPrefix());
         assertEquals(expected.getVersion().toString(), actual.getVersion().toString());
         assertEquals(1, actual.getVertexInfos().size());
         assertEquals(1, actual.getEdgeInfos().size());

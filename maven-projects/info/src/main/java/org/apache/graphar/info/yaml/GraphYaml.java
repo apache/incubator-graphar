@@ -88,7 +88,8 @@ public class GraphYaml {
 
     public GraphYaml(URI graphInfoStoreUri, GraphInfo graphInfo) {
         this.name = graphInfo.getName();
-        this.prefix = graphInfo.getPrefix();
+        String graphPrefix = graphInfo.getPrefix();
+        this.prefix = graphPrefix == null || graphPrefix.isEmpty() ? null : graphPrefix;
         this.version =
                 Optional.of(graphInfo)
                         .map(GraphInfo::getVersion)

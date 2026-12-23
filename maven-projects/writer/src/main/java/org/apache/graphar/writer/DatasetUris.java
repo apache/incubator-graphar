@@ -38,4 +38,35 @@ final class DatasetUris {
     static URI resolve(URI datasetRoot, URI uri) {
         return uri.isAbsolute() ? uri : datasetRoot.resolve(uri);
     }
+
+    /**
+     * Returns {@code target} as seen from {@code base}, both directories, with {@code ..} where
+     * needed: empty for the same directory, and {@code target} itself if they are on different
+     * storages.
+     */
+    static URI relativeDirectory(URI base, URI target) {
+        URI from = base.normalize();
+        URI to = target.normalize();
+        if (from.isOpaque()
+                || to.isOpaque()
+                || !Objects.equals(from.getScheme(), to.getScheme())
+                || !Objects.equals(from.getRawAuthority(), to.getRawAuthority())) {
+            return to;
+        }
+        String[] fromParts = from.getRawPath().split("/");
+        String[] toParts = to.getRawPath().split("/");
+        int common = 0;
+        while (common < Math.min(fromParts.length, toParts.length)
+                && fromParts[common].equals(toParts[common])) {
+            common++;
+        }
+        StringBuilder path = new StringBuilder();
+        for (int index = common; index < fromParts.length; index++) {
+            path.append("../");
+        }
+        for (int index = common; index < toParts.length; index++) {
+            path.append(toParts[index]).append('/');
+        }
+        return URI.create(path.toString());
+    }
 }
