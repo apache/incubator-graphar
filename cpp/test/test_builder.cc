@@ -19,6 +19,7 @@
 
 #include <time.h>
 #include <any>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -395,6 +396,18 @@ TEST_CASE_METHOD(GlobalFixture, "test_edges_builder") {
     REQUIRE(builder2->AddPropertyColumn("creationDate", value_map).ok());
     REQUIRE(builder2->Dump().ok());
 
+    // the offset chunk has one row per vertex + 1, also the last one
+    for (auto [chunk, rows] : {std::pair{0, 101}, std::pair{9, 4}}) {
+      std::unique_ptr<parquet::arrow::FileReader> offset_reader;
+      REQUIRE(graphar::util::OpenParquetArrowReader(
+                  "/tmp/edge/person_knows_person/ordered_by_dest/offset/chunk" +
+                      std::to_string(chunk),
+                  arrow::default_memory_pool(), &offset_reader)
+                  .ok());
+      auto offset_table = ReadParquetTable(offset_reader.get()).ValueOrDie();
+      REQUIRE(offset_table->num_rows() == rows);
+    }
+
     // verify: read back and check
     auto parquet_file =
         "/tmp/edge/person_knows_person/ordered_by_dest/creationDate/part0/"
@@ -516,6 +529,51 @@ TEST_CASE("TestEdgesBuilderVertexIdRange") {
   builder->SetValidateLevel(ValidateLevel::strong_validate);
   REQUIRE(builder->AddEdge(make_edge(903), ValidateLevel::no_validate).ok());
   REQUIRE(builder->Dump().IsIndexError());
+}
+
+TEST_CASE("TestEdgesBuilderDumpFailure") {
+  auto adj_list_type = GENERATE(
+      AdjListType::ordered_by_source, AdjListType::ordered_by_dest,
+      AdjListType::unordered_by_source, AdjListType::unordered_by_dest);
+  CAPTURE(AdjListTypeToString(adj_list_type));
+  const std::string prefix = "/tmp/edges_builder_dump_failure/";
+  std::filesystem::remove_all(prefix);
+  auto edge_info =
+      CreateEdgeInfo("person", "knows", "person", 1024, 100, 100, true,
+                     {CreateAdjacentList(adj_list_type, FileType::PARQUET)}, {},
+                     "edge/", InfoVersion::Parse("gar/v1").value());
+  auto builder =
+      builder::EdgesBuilder::Make(edge_info, prefix, adj_list_type, 903,
+                                  ValidateLevel::strong_validate)
+          .value();
+  REQUIRE(builder->AddEdge(builder::Edge(0, 0)).ok());
+
+  SECTION("a bad id is found before any file is written") {
+    REQUIRE(
+        builder->AddEdge(builder::Edge(903, 903), ValidateLevel::no_validate)
+            .ok());
+    REQUIRE(builder->Dump().IsIndexError());
+    REQUIRE(!std::filesystem::exists(
+        prefix + edge_info->GetVerticesNumFilePath(adj_list_type).value()));
+  }
+
+  SECTION("a failed write can be retried") {
+    REQUIRE(builder->AddEdge(builder::Edge(902, 902)).ok());
+    // a directory in place of the last chunk makes writing it fail
+    auto last_chunk =
+        prefix + edge_info->GetAdjListFilePath(9, 0, adj_list_type).value();
+    std::filesystem::create_directories(last_chunk);
+    REQUIRE(!builder->Dump().ok());
+    std::filesystem::remove_all(last_chunk);
+    REQUIRE(builder->Dump().ok());
+
+    std::ifstream file(
+        prefix + edge_info->GetEdgesNumFilePath(0, adj_list_type).value(),
+        std::ios::binary);
+    int64_t edge_num = -1;
+    file.read(reinterpret_cast<char*>(&edge_num), sizeof(edge_num));
+    REQUIRE(edge_num == 1);
+  }
 }
 
 }  // namespace graphar

@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include <algorithm>
+
 #include "arrow/api.h"
 
 #include "graphar/convert_to_arrow_type.h"
@@ -27,6 +29,15 @@
 namespace graphar::builder {
 
 Status EdgesBuilder::Dump() {
+  // edges may have been added with a weaker validate level, so check all of
+  // them before anything is written
+  if (validate_level_ == ValidateLevel::strong_validate) {
+    for (const auto& chunk_edges : edges_) {
+      for (const auto& e : chunk_edges.second) {
+        GAR_RETURN_NOT_OK(validateVertexId(e));
+      }
+    }
+  }
   // construct the writer
   EdgeChunkWriter writer(edge_info_, prefix_, adj_list_type_, writer_options_,
                          validate_level_);
@@ -82,9 +93,27 @@ Status EdgesBuilder::Dump() {
     GAR_ASSIGN_OR_RAISE(auto input_table, convertToTable(chunk_edges.second));
     // write table
     GAR_RETURN_NOT_OK(writer.WriteTable(input_table, vertex_chunk_index, 0));
+  }
+  // keep the edges until every write has succeeded, so Dump() can be retried
+  for (auto& chunk_edges : edges_) {
     chunk_edges.second.clear();
   }
   is_saved_ = true;
+  return Status::OK();
+}
+
+Status EdgesBuilder::validateVertexId(const Edge& e) const {
+  // only the side used for partitioning is checked
+  if (num_vertices_ >= 0) {
+    const bool by_dest = adj_list_type_ == AdjListType::unordered_by_dest ||
+                         adj_list_type_ == AdjListType::ordered_by_dest;
+    const IdType id = by_dest ? e.GetDestination() : e.GetSource();
+    if (id < 0 || id >= num_vertices_) {
+      return Status::IndexError(by_dest ? "Destination" : "Source",
+                                " vertex id ", id, " is out of range [0, ",
+                                num_vertices_, ").");
+    }
+  }
   return Status::OK();
 }
 
@@ -185,17 +214,7 @@ Status EdgesBuilder::validate(const Edge& e,
             type->ToTypeName(), ", but got ", property.second.type().name());
       }
     }
-    // check the vertex id on the side used for partitioning
-    if (num_vertices_ >= 0) {
-      const bool by_dest = adj_list_type_ == AdjListType::unordered_by_dest ||
-                           adj_list_type_ == AdjListType::ordered_by_dest;
-      const IdType id = by_dest ? e.GetDestination() : e.GetSource();
-      if (id < 0 || id >= num_vertices_) {
-        return Status::IndexError(by_dest ? "Destination" : "Source",
-                                  " vertex id ", id, " is out of range [0, ",
-                                  num_vertices_, ").");
-      }
-    }
+    GAR_RETURN_NOT_OK(validateVertexId(e));
   }
   return Status::OK();
 }
@@ -338,8 +357,9 @@ Result<std::shared_ptr<arrow::Table>> EdgesBuilder::convertToTable(
 Result<std::shared_ptr<arrow::Table>> EdgesBuilder::getOffsetTable(
     IdType vertex_chunk_index, const std::vector<Edge>& edges) {
   arrow::Int64Builder builder;
+  // the last vertex chunk may hold fewer vertices: one offset per vertex + 1
   IdType begin_index = vertex_chunk_index * vertex_chunk_size_,
-         end_index = begin_index + vertex_chunk_size_;
+         end_index = std::min(begin_index + vertex_chunk_size_, num_vertices_);
   RETURN_NOT_ARROW_OK(builder.Append(0));
 
   std::vector<std::shared_ptr<arrow::Array>> arrays;

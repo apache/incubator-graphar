@@ -383,6 +383,8 @@ class EdgeChunkWriter {
    * @param count The number of vertices.
    * @param validate_level The validate level for this operation,
    * which is the writer's validate level by default.
+   * The count is kept, so later offset chunks are not padded past it.
+   *
    * @return Status: ok or error.
    */
   Status WriteVerticesNum(
@@ -717,8 +719,9 @@ class EdgeChunkWriter {
                   ValidateLevel validate_level) const;
 
   /**
-   * @brief Check the vertex ids on the side used for partitioning against the
-   * vertex count. Only done with strong_validate and a known count.
+   * @brief Check the vertex ids on the side used for partitioning. Only done
+   * with strong_validate: null ids are rejected, and so are ids outside the
+   * vertex count when it is known.
    *
    * @param input_table The table containing the edge data.
    * @param validate_level The validate level for this operation.
@@ -726,6 +729,18 @@ class EdgeChunkWriter {
    */
   Status validateVertexIds(const std::shared_ptr<arrow::Table>& input_table,
                            ValidateLevel validate_level) const;
+
+  // Write one adj list chunk or a whole table without checking the vertex ids,
+  // for callers that have already checked them.
+  Status writeAdjListChunk(const std::shared_ptr<arrow::Table>& input_table,
+                           IdType vertex_chunk_index, IdType chunk_index,
+                           ValidateLevel validate_level) const;
+  Status writeAdjListTable(const std::shared_ptr<arrow::Table>& input_table,
+                           IdType vertex_chunk_index, IdType start_chunk_index,
+                           ValidateLevel validate_level) const;
+  Status writeTable(const std::shared_ptr<arrow::Table>& input_table,
+                    IdType vertex_chunk_index, IdType start_chunk_index,
+                    ValidateLevel validate_level) const;
 
   /**
    * @brief Construct the offset table.

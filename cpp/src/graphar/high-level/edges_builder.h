@@ -469,6 +469,9 @@ class EdgesBuilder {
     }
   }
 
+  // Check the vertex id on the side used for partitioning.
+  Status validateVertexId(const Edge& e) const;
+
   /**
    * @brief Check if adding an edge is allowed.
    *
