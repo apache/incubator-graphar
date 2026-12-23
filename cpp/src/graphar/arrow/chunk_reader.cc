@@ -238,10 +238,10 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
     //  a LRU cache.
     chunk_table_.reset();
   }
-  if (chunk_index_ >= chunk_num_) {
+  if (id < 0 || id >= vertex_num_) {
     return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
-                              chunk_num_ * vertex_info_->GetChunkSize(),
-                              ") of vertex ", vertex_info_->GetType());
+                              vertex_num_, ") of vertex ",
+                              vertex_info_->GetType());
   }
   return Status::OK();
 }
