@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
 #include <unordered_map>
@@ -680,7 +681,9 @@ Status EdgeChunkWriter::WriteVerticesNum(const IdType& count,
   GAR_ASSIGN_OR_RAISE(auto suffix,
                       edge_info_->GetVerticesNumFilePath(adj_list_type_));
   std::string path = prefix_ + suffix;
-  return fs_->WriteValueToFile<IdType>(count, path);
+  GAR_RETURN_NOT_OK(fs_->WriteValueToFile<IdType>(count, path));
+  vertices_num_ = count;
+  return Status::OK();
 }
 
 Status EdgeChunkWriter::WriteOffsetChunk(
@@ -917,6 +920,10 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
   arrow::Int64Builder builder;
   IdType begin_index = vertex_chunk_index * vertex_chunk_size_,
          end_index = begin_index + vertex_chunk_size_;
+  if (vertices_num_ >= 0) {
+    // the last vertex chunk may hold fewer vertices: one offset per vertex + 1
+    end_index = std::min(end_index, vertices_num_);
+  }
   RETURN_NOT_ARROW_OK(builder.Append(0));
   std::vector<std::shared_ptr<arrow::Array>> arrays;
   std::vector<std::shared_ptr<arrow::Field>> schema_vector;

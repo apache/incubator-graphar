@@ -321,6 +321,55 @@ TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriter") {
   auto edge_info_csv = EdgeInfo::Load(edge_meta_csv).value();
   auto adj_list_type = AdjListType::ordered_by_source;
 
+  SECTION("TestEdgeChunkWriterLastOffsetChunk") {
+    // edges of vertex chunk 9, which holds the vertices 900 to 902
+    arrow::Int64Builder src_builder, dst_builder;
+    REQUIRE(src_builder.AppendValues({900, 900, 901, 902}).ok());
+    REQUIRE(dst_builder.AppendValues({0, 1, 2, 3}).ok());
+    auto edges = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64())}),
+        {src_builder.Finish().ValueOrDie(), dst_builder.Finish().ValueOrDie()});
+    auto read_offsets = [](const std::string& prefix) {
+      auto fs = arrow::fs::FileSystemFromUriOrPath(prefix).ValueOrDie();
+      auto input = fs->OpenInputStream(prefix +
+                                       "edge/person_knows_person/"
+                                       "ordered_by_source/offset/chunk9")
+                       .ValueOrDie();
+      auto parse_options = arrow::csv::ParseOptions::Defaults();
+      parse_options.delimiter = '|';
+      auto table = arrow::csv::TableReader::Make(
+                       arrow::io::default_io_context(), input,
+                       arrow::csv::ReadOptions::Defaults(), parse_options,
+                       arrow::csv::ConvertOptions::Defaults())
+                       .ValueOrDie()
+                       ->Read()
+                       .ValueOrDie();
+      return std::static_pointer_cast<arrow::Int64Array>(
+          table->column(0)->chunk(0));
+    };
+
+    // with the vertex count: one offset per vertex + 1
+    auto writer =
+        EdgeChunkWriter::Make(edge_info_csv, "/tmp/last_offset/", adj_list_type)
+            .value();
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(edges, 9, 0).ok());
+    auto offsets = read_offsets("/tmp/last_offset/");
+    REQUIRE(offsets->length() == 4);
+    for (int64_t i = 0; i < 4; i++) {
+      REQUIRE(offsets->Value(i) == std::vector<int64_t>{0, 2, 3, 4}[i]);
+    }
+
+    // without it: padded to the whole vertex chunk, as before
+    writer = EdgeChunkWriter::Make(edge_info_csv, "/tmp/padded_offset/",
+                                   adj_list_type)
+                 .value();
+    REQUIRE(writer->SortAndWriteAdjListTable(edges, 9, 0).ok());
+    REQUIRE(read_offsets("/tmp/padded_offset/")->length() == 101);
+  }
+
   SECTION("TestEdgeChunkWriterWithoutOption") {
     auto maybe_writer =
         EdgeChunkWriter::Make(edge_info_csv, "/tmp/", adj_list_type);
