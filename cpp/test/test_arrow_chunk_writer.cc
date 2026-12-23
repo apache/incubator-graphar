@@ -203,6 +203,21 @@ TEST_CASE_METHOD(GlobalFixture, "TestVertexPropertyWriter") {
                                  ->GetProperties()
                                  .size()) +
                 1);
+    // type parquet, no option: ZSTD
+    maybe_writer =
+        VertexPropertyWriter::Make(vertex_info_parquet, "/tmp/no_option/");
+    REQUIRE(!maybe_writer.has_error());
+    REQUIRE(maybe_writer.value()->WriteTable(table, 0).ok());
+    std::unique_ptr<parquet::arrow::FileReader> no_option_reader;
+    REQUIRE(graphar::util::OpenParquetArrowReader(
+                "/tmp/no_option/vertex/person/firstName_lastName_gender/chunk0",
+                arrow::default_memory_pool(), &no_option_reader)
+                .ok());
+    REQUIRE(no_option_reader->parquet_reader()
+                ->metadata()
+                ->RowGroup(0)
+                ->ColumnChunk(0)
+                ->compression() == parquet::Compression::ZSTD);
     // type parquet
     auto options_parquet_Builder = WriterOptions::ParquetOptionBuilder(wopt);
     options_parquet_Builder.compression(arrow::Compression::type::UNCOMPRESSED);
