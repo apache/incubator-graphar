@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.type.AdjListType;
-import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.storage.Storage;
 
 /**
@@ -41,14 +40,10 @@ public final class OrderedSourceEdgeReader {
     private final OrderedEdgeLayoutReader layout;
 
     OrderedSourceEdgeReader(
-            EdgeInfo edgeInfo, URI datasetRoot, Storage storage, PhysicalReader physicalReader) {
+            EdgeInfo edgeInfo, URI datasetRoot, Storage storage, ChunkReaders readers) {
         this.layout =
                 new OrderedEdgeLayoutReader(
-                        AdjListType.ordered_by_source,
-                        edgeInfo,
-                        datasetRoot,
-                        storage,
-                        physicalReader);
+                        AdjListType.ordered_by_source, edgeInfo, datasetRoot, storage, readers);
     }
 
     /**

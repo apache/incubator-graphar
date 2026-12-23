@@ -21,18 +21,9 @@ package org.apache.graphar.reader;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
-import org.apache.graphar.io.BatchCursor;
-import org.apache.graphar.io.ColumnRef;
-import org.apache.graphar.io.PhysicalReader;
-import org.apache.graphar.io.Projection;
 import org.apache.graphar.io.ReadReport;
-import org.apache.graphar.io.ReadRequest;
-import org.apache.graphar.io.ReadResult;
-import org.apache.graphar.io.RecordBatch;
 import org.apache.graphar.io.RowRange;
 
 /**
@@ -41,47 +32,38 @@ import org.apache.graphar.io.RowRange;
  * exactly the rows of the range.
  */
 final class AlignedRows implements Closeable {
-    private final List<URI> uris;
-    private final List<Stream> streams;
+    private final List<ChunkReaders.Chunk> chunks;
+    private final List<ChunkRows> streams;
     private final long expectedRows;
     private long rows;
 
-    private AlignedRows(List<URI> uris, List<Stream> streams, long expectedRows) {
-        this.uris = uris;
+    private AlignedRows(
+            List<ChunkReaders.Chunk> chunks, List<ChunkRows> streams, long expectedRows) {
+        this.chunks = chunks;
         this.streams = streams;
         this.expectedRows = expectedRows;
     }
 
     /** Requests {@code range} of every chunk, projected to its columns, and records each report. */
     static AlignedRows open(
-            PhysicalReader reader,
-            List<URI> uris,
-            List<List<String>> columns,
+            ChunkReaders readers,
+            List<ChunkReaders.Chunk> chunks,
             RowRange range,
             List<ReadReport> reports)
             throws IOException {
-        List<Stream> streams = new ArrayList<>(uris.size());
+        List<ChunkRows> streams = new ArrayList<>(chunks.size());
         try {
-            for (int index = 0; index < uris.size(); index++) {
-                ReadResult result =
-                        reader.read(
-                                ReadRequest.builder(uris.get(index))
-                                        .projection(
-                                                Projection.of(
-                                                        columns.get(index).stream()
-                                                                .map(ColumnRef::of)
-                                                                .collect(Collectors.toList())))
-                                        .rowRange(range)
-                                        .build());
-                reports.add(result.report());
-                streams.add(new Stream(result.cursor()));
+            for (ChunkReaders.Chunk chunk : chunks) {
+                ChunkRows stream = readers.open(chunk, range);
+                streams.add(stream);
+                reports.add(stream.report());
             }
         } catch (IOException | RuntimeException failure) {
             closeAll(streams, failure);
             throw failure;
         }
         return new AlignedRows(
-                List.copyOf(uris), streams, range.endExclusive() - range.startInclusive());
+                List.copyOf(chunks), streams, range.endExclusive() - range.startInclusive());
     }
 
     /** Advances every chunk by one row, failing if they disagree on where the range ends. */
@@ -91,15 +73,15 @@ final class AlignedRows implements Closeable {
             if (streams.get(index).next() != advanced) {
                 throw new IllegalArgumentException(
                         "GraphAr chunk "
-                                + uris.get(index)
+                                + chunks.get(index).uri
                                 + " is not row-aligned with "
-                                + uris.get(0));
+                                + chunks.get(0).uri);
             }
         }
         if (advanced ? ++rows > expectedRows : rows != expectedRows) {
             throw new IllegalArgumentException(
                     "GraphAr chunk "
-                            + uris.get(0)
+                            + chunks.get(0).uri
                             + " returned a different row count than its range: expected "
                             + expectedRows);
         }
@@ -119,11 +101,11 @@ final class AlignedRows implements Closeable {
         }
     }
 
-    private static IOException closeAll(List<Stream> streams, Exception primary) {
+    private static IOException closeAll(List<ChunkRows> streams, Exception primary) {
         IOException failure = null;
-        for (Stream stream : streams) {
+        for (ChunkRows stream : streams) {
             try {
-                stream.cursor.close();
+                stream.close();
             } catch (IOException exception) {
                 if (primary != null) {
                     primary.addSuppressed(exception);
@@ -135,32 +117,5 @@ final class AlignedRows implements Closeable {
             }
         }
         return failure;
-    }
-
-    private static final class Stream {
-        private final BatchCursor cursor;
-        private RecordBatch batch;
-        private int row;
-
-        private Stream(BatchCursor cursor) {
-            this.cursor = cursor;
-        }
-
-        private boolean next() throws IOException {
-            while (batch == null || row + 1 >= batch.rowCount()) {
-                if (!cursor.next()) {
-                    batch = null;
-                    return false;
-                }
-                batch = cursor.batch();
-                row = -1;
-            }
-            row++;
-            return true;
-        }
-
-        private Object value(int column) {
-            return batch.column(column).getObject(row);
-        }
     }
 }

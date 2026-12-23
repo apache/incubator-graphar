@@ -16,6 +16,7 @@ The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a nat
 | `graphar-storage-s3` | S3 storage (optional) |
 | `graphar-io-api` | Format-neutral physical read/write contract |
 | `graphar-io-parquet` | Parquet backend for `graphar-io-api` |
+| `graphar-io-csv` | CSV backend for `graphar-io-api` |
 | `graphar-core` | Chunk and edge-range arithmetic |
 | `graphar-reader` | Vertex, edge and neighbor reads |
 | `graphar-writer` | Edge chunk writes |
@@ -71,6 +72,21 @@ GraphReader graph =
                 storage,
                 new ParquetPhysicalReader(storage));
 ```
+
+A graph can also store its chunks in another format, or mix formats. Then give a reader for each file type, and every chunk is read by the one for the type that the metadata declares:
+
+```java
+GraphReader graph =
+        GraphReader.open(
+                Path.of("testing/ldbc_sample/csv/ldbc_sample.graph.yml").toUri(),
+                new LocalFileSystemStringGraphInfoLoader(),
+                storage,
+                Map.of(
+                        FileType.PARQUET, new ParquetPhysicalReader(storage),
+                        FileType.CSV, new CsvPhysicalReader(storage)));
+```
+
+CSV has no index, so a CSV chunk is read from its start up to the last requested row, and columns that were not requested are parsed and dropped. `cursor.reports()` lists `ROW_RANGE` and `PROJECTION` as declined for such chunks.
 
 ## Read vertices
 
