@@ -94,6 +94,7 @@ final class VertexChunkWriter {
         return count;
     }
 
+    /** Snapshots one vertex, lists included, so the input may reuse its objects. */
     private Object[] values(Map<String, Object> vertex) {
         if (vertex == null) {
             throw new IllegalArgumentException("Vertex cannot be null.");
@@ -101,7 +102,8 @@ final class VertexChunkWriter {
         codec.validate(vertex);
         Object[] values = new Object[properties.size()];
         for (int index = 0; index < values.length; index++) {
-            values[index] = vertex.get(properties.get(index).getName());
+            Object value = vertex.get(properties.get(index).getName());
+            values[index] = value instanceof List<?> ? List.copyOf((List<?>) value) : value;
         }
         return values;
     }

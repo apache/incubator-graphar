@@ -25,6 +25,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -339,6 +340,7 @@ public final class GraphWriter {
             groups.add(group);
         }
         ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
+        requireDistinctPaths(vertexInfo, groups, files);
         URI countUri = vertexInfo.getVerticesNumFileUri();
         if (writeMode == WriteMode.CREATE_NEW && files.exists(countUri)) {
             throw new FileAlreadyExistsException(files.resolve(countUri).toString());
@@ -348,6 +350,27 @@ public final class GraphWriter {
                         .write(vertices);
         files.writeLong(countUri, count);
         return count;
+    }
+
+    /** Fails if two property groups would write the same chunk files. */
+    private static void requireDistinctPaths(
+            VertexInfo vertexInfo, List<PropertyGroup> groups, ControlFiles files) {
+        Map<URI, PropertyGroup> owners = new HashMap<>();
+        for (PropertyGroup group : groups) {
+            URI chunk = files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)).normalize();
+            PropertyGroup other = owners.putIfAbsent(chunk, group);
+            if (other != null) {
+                throw new IllegalArgumentException(
+                        "Property groups "
+                                + other
+                                + " and "
+                                + group
+                                + " of vertex type '"
+                                + vertexInfo.getType()
+                                + "' write the same file: "
+                                + chunk);
+            }
+        }
     }
 
     private static Path createWorkDirectory(EdgeWriteOptions options) throws IOException {

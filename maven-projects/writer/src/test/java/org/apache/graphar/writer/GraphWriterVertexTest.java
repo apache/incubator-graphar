@@ -39,8 +39,10 @@ import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
+import org.apache.graphar.info.PropertyGroup;
 import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.info.loader.impl.LocalFileSystemStringGraphInfoLoader;
+import org.apache.graphar.info.type.Cardinality;
 import org.apache.graphar.info.type.DataType;
 import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.io.parquet.ParquetPhysicalReader;
@@ -49,6 +51,8 @@ import org.apache.graphar.reader.GraphReader;
 import org.apache.graphar.reader.GraphVertex;
 import org.apache.graphar.reader.VertexCursor;
 import org.apache.graphar.reader.VertexReader;
+import org.apache.graphar.validator.DatasetValidator;
+import org.apache.graphar.validator.ValidationReport;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -80,6 +84,18 @@ public class GraphWriterVertexTest {
                 List.of(TestGraphs.group("id/", ID), TestGraphs.group("name_tags/", NAME, TAGS)),
                 URI.create("vertex/item/"),
                 "gar/v1");
+    }
+
+    private static VertexInfo itemOf(PropertyGroup... groups) {
+        return new VertexInfo(
+                "item", 4, Arrays.asList(groups), URI.create("vertex/item/"), "gar/v1");
+    }
+
+    private static Map<String, Object> row(String first, Object a, String second, Object b) {
+        Map<String, Object> vertex = new LinkedHashMap<>();
+        vertex.put(first, a);
+        vertex.put(second, b);
+        return vertex;
     }
 
     private static GraphInfo graphOf(VertexInfo vertexInfo, Path root) {
@@ -271,6 +287,94 @@ public class GraphWriterVertexTest {
                         .writeVertices("item", items(2).iterator()));
         assertEquals(2L, TestGraphs.control(root.resolve("vertex/item/vertex_count")));
         assertEquals(items(2), scan(reader(graph, root, "item"), List.of("id", "name", "tags")));
+    }
+
+    @Test
+    public void writesListAndSetCardinalityAsLists() throws Exception {
+        for (Cardinality cardinality : List.of(Cardinality.LIST, Cardinality.SET)) {
+            Path root = temporaryFolder.newFolder().toPath();
+            Property emails = new Property("emails", DataType.STRING, cardinality, false, true);
+            GraphInfo graph =
+                    graphOf(
+                            itemOf(TestGraphs.group("id/", ID), TestGraphs.group("m/", emails)),
+                            root);
+            List<Map<String, Object>> expected =
+                    List.of(
+                            row("id", 1L, "emails", List.of("a", "b")),
+                            row("id", 2L, "emails", List.of()),
+                            row("id", 3L, "emails", null));
+
+            TestGraphs.writer(graph, root).writeVertices("item", expected.iterator());
+
+            assertEquals(expected, scan(reader(graph, root, "item"), List.of("id", "emails")));
+            ValidationReport report =
+                    new DatasetValidator(STORAGE, new ParquetPhysicalReader(STORAGE))
+                            .validate(graph, root.toUri());
+            assertTrue(report.toString(), report.isValid());
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () ->
+                            writer(graph, root, WriteMode.OVERWRITE)
+                                    .writeVertices(
+                                            "item",
+                                            List.of(row("id", 1L, "emails", "a")).iterator()));
+        }
+    }
+
+    @Test
+    public void snapshotsListsThatTheInputReuses() throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        GraphInfo graph = graphOf(tiny(), root);
+        List<Object> reused = new ArrayList<>();
+        Iterator<Map<String, Object>> input =
+                new Iterator<Map<String, Object>>() {
+                    private int next;
+
+                    @Override
+                    public boolean hasNext() {
+                        return next < 6;
+                    }
+
+                    @Override
+                    public Map<String, Object> next() {
+                        reused.clear();
+                        reused.add(next);
+                        return item((long) next, "n" + next++, reused);
+                    }
+                };
+
+        TestGraphs.writer(graph, root).writeVertices("item", input);
+
+        List<Map<String, Object>> written =
+                scan(reader(graph, root, "item"), List.of("id", "tags"));
+        assertEquals(6, written.size());
+        for (int index = 0; index < 6; index++) {
+            assertEquals(List.of(index), written.get(index).get("tags"));
+        }
+    }
+
+    @Test
+    public void rejectsPropertyGroupsThatShareAPathBeforeWriting() throws Exception {
+        for (String prefix : List.of("same/", "./same/", "x/../same/")) {
+            Path root = temporaryFolder.newFolder().toPath();
+            GraphInfo graph =
+                    graphOf(
+                            itemOf(TestGraphs.group("same/", ID), TestGraphs.group(prefix, NAME)),
+                            root);
+
+            IllegalArgumentException error =
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () ->
+                                    writer(graph, root, WriteMode.OVERWRITE)
+                                            .writeVertices(
+                                                    "item",
+                                                    List.of(row("id", 1L, "name", "a"))
+                                                            .iterator()));
+
+            assertTrue(error.getMessage(), error.getMessage().contains("same/chunk0"));
+            assertEquals(List.of(), TestGraphs.files(root));
+        }
     }
 
     @Test
