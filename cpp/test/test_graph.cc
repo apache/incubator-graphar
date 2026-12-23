@@ -83,6 +83,32 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
             it_begin.property<int64_t>("id").value());
   }
 
+  SECTION("FindOutOfRangeVertex") {
+    auto maybe_vertices_collection =
+        VerticesCollection::Make(graph_info, "person");
+    REQUIRE(!maybe_vertices_collection.has_error());
+    auto vertices = maybe_vertices_collection.value();
+    REQUIRE(vertices->size() == expectedTotalCount);
+
+    // ldbc_sample has 903 person vertices, so ids in [903, 1000) fall within
+    // the last chunk but are out of range. Accessing them must return an error
+    // instead of silently returning another vertex's data.
+    std::vector<IdType> invalid_ids = {static_cast<IdType>(expectedTotalCount),
+                                       999, 1024, -1};
+    for (auto id : invalid_ids) {
+      auto it = vertices->find(id);
+      auto maybe_first_name = it.property<std::string>("firstName");
+      REQUIRE(maybe_first_name.has_error());
+      REQUIRE(maybe_first_name.error().IsIndexError());
+      REQUIRE_THROWS_AS(*it, std::runtime_error);
+    }
+
+    // the last valid vertex id still works
+    auto last = vertices->find(static_cast<IdType>(expectedTotalCount) - 1);
+    auto maybe_last_name = last.property<std::string>("firstName");
+    REQUIRE(maybe_last_name.has_value());
+  }
+
   SECTION("VerticesCollectionFilterByLabel") {
     std::string path = test_data_dir + "/ldbc/parquet/" + "ldbc.graph.yml";
     auto maybe_graph_info = GraphInfo::Load(path);
@@ -456,6 +482,20 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       REQUIRE(!has_company.has_error());
       REQUIRE(!has_company.value());
     }
+
+    // out-of-range vertex id must propagate the label reader seek failure
+    auto maybe_all_organisations =
+        VerticesCollection::Make(ldbc_graph_info, "organisation");
+    REQUIRE(!maybe_all_organisations.has_error());
+    auto all_organisations = maybe_all_organisations.value();
+    auto invalid_it =
+        all_organisations->find(static_cast<IdType>(all_organisations->size()));
+    auto maybe_has_label = invalid_it.hasLabel("university");
+    REQUIRE(maybe_has_label.has_error());
+    REQUIRE(maybe_has_label.error().IsIndexError());
+    auto maybe_labels = invalid_it.label();
+    REQUIRE(maybe_labels.has_error());
+    REQUIRE(maybe_labels.error().IsIndexError());
   }
 }
 }  // namespace graphar
