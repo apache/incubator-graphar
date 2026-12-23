@@ -58,12 +58,12 @@ jobs:
             spark-hadoop: "spark-3.5.1-bin-hadoop3"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
           submodules: true
 
     - name: Set up Java 11
-      uses: actions/setup-java@v5
+      uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: '11'
@@ -110,11 +110,12 @@ jobs:
         mvn jacoco:report --no-transfer-progress -P ${{ matrix.mvn-profile }}
         
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         flags: spark
         files: "./maven-projects/spark/graphar/target/site/jacoco/jacoco.xml"
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     - name: Run Neo4j2GraphAr example
       working-directory: maven-projects/spark

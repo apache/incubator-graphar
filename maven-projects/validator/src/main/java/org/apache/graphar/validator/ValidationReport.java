@@ -39,12 +39,13 @@ public final class ValidationReport {
     }
 
     /**
-     * Tells whether the dataset satisfied every check.
+     * Tells whether the dataset is free of defects. Warnings about an older layout, see {@link
+     * ValidationIssue.Kind#isWarning()}, do not make a dataset invalid.
      *
-     * @return {@code true} when the report holds no issue
+     * @return {@code true} when the report holds no issue other than warnings
      */
     public boolean isValid() {
-        return issues.isEmpty();
+        return issues.stream().allMatch(issue -> issue.kind().isWarning());
     }
 
     /**

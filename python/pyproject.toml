@@ -68,6 +68,18 @@ optional = true
 pandas = ">=2.0, <3.0"
 typing_extensions = ">=4.0, <5.0"
 pytest = ">=7.0, <8.0"
+pytest-cov = ">=5.0, <8.0"
+
+[tool.coverage.run]
+# Tests run against the installed wheel (the C++ extension must be built), so
+# the measured files live in site-packages. Map them back to the sources here
+# so coverage.xml points at python/src/... and Codecov can resolve them.
+source = ["graphar", "cli"]
+relative_files = true
+
+[tool.coverage.paths]
+graphar = ["src/graphar", "*/site-packages/graphar"]
+cli = ["src/cli", "*/site-packages/cli"]
 
 [tool.setuptools_scm]
 # The git repository root is one level above python/ (the repo checkout),

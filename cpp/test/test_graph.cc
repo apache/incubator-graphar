@@ -115,6 +115,11 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       size_t count = 0;
       for (auto it = filtered_vertices->begin(); it != filtered_vertices->end();
            ++it) {
+        // the dereferenced vertex must carry the real vertex id, not the
+        // offset into the filtered result
+        auto vertex = *it;
+        REQUIRE(vertex.id() == it.id());
+        REQUIRE(vertex.id() == filtered_ids[count]);
         count++;
       }
       REQUIRE(count == filtered_ids.size());
@@ -451,6 +456,9 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     // Iterate and verify hasLabel works correctly on filtered collection
     for (auto it = vertices->begin(); it != vertices->end(); ++it) {
       REQUIRE(it.id() >= 0);
+      // the dereferenced vertex must carry the real vertex id
+      auto vertex = *it;
+      REQUIRE(vertex.id() == it.id());
       // university vertices should have label "university" as true
       auto has_university = it.hasLabel("university");
       REQUIRE(!has_university.has_error());
