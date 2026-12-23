@@ -681,7 +681,9 @@ Status EdgeChunkWriter::WriteVerticesNum(const IdType& count,
   GAR_ASSIGN_OR_RAISE(auto suffix,
                       edge_info_->GetVerticesNumFilePath(adj_list_type_));
   std::string path = prefix_ + suffix;
-  return fs_->WriteValueToFile<IdType>(count, path);
+  GAR_RETURN_NOT_OK(fs_->WriteValueToFile<IdType>(count, path));
+  vertices_num_ = count;
+  return Status::OK();
 }
 
 Status EdgeChunkWriter::WriteOffsetChunk(
