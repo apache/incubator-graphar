@@ -230,6 +230,11 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
 }
 
 Status VertexPropertyArrowChunkReader::seek(IdType id) {
+  if (id < 0 || id >= vertex_num_) {
+    return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
+                              vertex_num_, ") of vertex ",
+                              vertex_info_->GetType());
+  }
   seek_id_ = id;
   IdType pre_chunk_index = chunk_index_;
   chunk_index_ = id / vertex_info_->GetChunkSize();
@@ -237,11 +242,6 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
     // TODO(@acezen): use a cache to avoid reloading the same chunk, could use
     //  a LRU cache.
     chunk_table_.reset();
-  }
-  if (id < 0 || id >= vertex_num_) {
-    return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
-                              vertex_num_, ") of vertex ",
-                              vertex_info_->GetType());
   }
   return Status::OK();
 }
