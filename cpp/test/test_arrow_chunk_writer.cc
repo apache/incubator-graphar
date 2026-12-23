@@ -638,4 +638,107 @@ TEST_CASE("TestSortPropertiesWithOneEndpointColumn") {
   REQUIRE(written->GetColumnByName("row")->Equals(expected));
 }
 
+TEST_CASE("TestEdgeChunkWriterVertexIdRange") {
+  const std::string prefix = "/tmp/edge_writer_vertex_id_range/";
+  std::filesystem::remove_all(prefix);
+  auto adj_list_type = GENERATE(
+      AdjListType::ordered_by_source, AdjListType::ordered_by_dest,
+      AdjListType::unordered_by_source, AdjListType::unordered_by_dest);
+  CAPTURE(AdjListTypeToString(adj_list_type));
+  const bool by_source = adj_list_type == AdjListType::ordered_by_source ||
+                         adj_list_type == AdjListType::unordered_by_source;
+  const bool ordered = adj_list_type == AdjListType::ordered_by_source ||
+                       adj_list_type == AdjListType::ordered_by_dest;
+  auto property_group =
+      CreatePropertyGroup({Property("row", int64())}, FileType::PARQUET);
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", 1024, 100, 100, true,
+      {CreateAdjacentList(adj_list_type, FileType::PARQUET)}, {property_group},
+      "edge/", InfoVersion::Parse("gar/v1").value());
+
+  // ids are on the partitioned side; the other side is out of range on purpose,
+  // as it must not be checked
+  auto make_table = [by_source](const std::vector<int64_t>& ids) {
+    arrow::Int64Builder id_builder, other_builder;
+    REQUIRE(id_builder.AppendValues(ids).ok());
+    REQUIRE(other_builder
+                .AppendValues(std::vector<int64_t>(ids.size(), int64_t{5000}))
+                .ok());
+    auto id_array = id_builder.Finish().ValueOrDie();
+    auto other_array = other_builder.Finish().ValueOrDie();
+    return arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64())}),
+        {by_source ? id_array : other_array,
+         by_source ? other_array : id_array});
+  };
+  auto adj_list_path =
+      prefix + edge_info->GetAdjListFilePath(9, 0, adj_list_type).value();
+  auto writer = EdgeChunkWriter::Make(edge_info, prefix, adj_list_type,
+                                      ValidateLevel::strong_validate)
+                    .value();
+  auto out_of_range = make_table({900, 900, 901, 903});
+  auto in_range = make_table({900, 900, 901, 902});
+
+  SECTION("rejected by the sorting writes, before any file is written") {
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(
+        writer->SortAndWriteAdjListTable(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->SortAndWriteTable(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->SortAndWriteAdjListTable(make_table({-1, 900}), 9, 0)
+                .IsIndexError());
+    REQUIRE(!std::filesystem::exists(adj_list_path));
+    if (ordered) {
+      auto offset_path =
+          prefix +
+          edge_info->GetAdjListOffsetFilePath(9, adj_list_type).value();
+      REQUIRE(!std::filesystem::exists(offset_path));
+    }
+  }
+
+  SECTION("rejected by the direct writes") {
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(writer->WriteAdjListChunk(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->WriteAdjListTable(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->WriteChunk(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->WriteTable(out_of_range, 9, 0).IsIndexError());
+    REQUIRE(writer->WriteAdjListChunk(make_table({-1}), 0, 0).IsIndexError());
+    // the bad id is in the second chunk of the column
+    auto chunked =
+        arrow::ConcatenateTables({in_range, out_of_range}).ValueOrDie();
+    REQUIRE(writer->WriteAdjListChunk(chunked, 9, 0).IsIndexError());
+    REQUIRE(!std::filesystem::exists(adj_list_path));
+  }
+
+  SECTION("the whole range is accepted") {
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(in_range, 9, 0).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(make_table({0}), 0, 0).ok());
+  }
+
+  SECTION("unknown vertex count") {
+    REQUIRE(writer->SortAndWriteAdjListTable(out_of_range, 9, 0).ok());
+    REQUIRE(writer->WriteAdjListChunk(make_table({-1}), 0, 0).ok());
+  }
+
+  SECTION("weaker validate levels, and a strong level for one call") {
+    writer->SetValidateLevel(ValidateLevel::no_validate);
+    REQUIRE(writer->WriteVerticesNum(903).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(out_of_range, 9, 0).ok());
+    REQUIRE(writer
+                ->WriteAdjListChunk(out_of_range, 9, 0,
+                                    ValidateLevel::weak_validate)
+                .ok());
+    REQUIRE(writer
+                ->WriteAdjListChunk(out_of_range, 9, 0,
+                                    ValidateLevel::strong_validate)
+                .IsIndexError());
+    REQUIRE(writer
+                ->SortAndWriteAdjListTable(out_of_range, 9, 0,
+                                           ValidateLevel::strong_validate)
+                .IsIndexError());
+  }
+}
+
 }  // namespace graphar

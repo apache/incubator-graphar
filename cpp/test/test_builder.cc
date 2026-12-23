@@ -40,6 +40,7 @@
 #include "graphar/api/high_level_writer.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace graphar {
 TEST_CASE_METHOD(GlobalFixture, "Test_vertices_builder") {
@@ -471,4 +472,50 @@ TEST_CASE_METHOD(GlobalFixture, "test_edges_builder") {
     REQUIRE(string_array->GetString(i) == "test_edge");
   }
 }
+
+TEST_CASE("TestEdgesBuilderVertexIdRange") {
+  auto adj_list_type = GENERATE(
+      AdjListType::ordered_by_source, AdjListType::ordered_by_dest,
+      AdjListType::unordered_by_source, AdjListType::unordered_by_dest);
+  CAPTURE(AdjListTypeToString(adj_list_type));
+  const bool by_source = adj_list_type == AdjListType::ordered_by_source ||
+                         adj_list_type == AdjListType::unordered_by_source;
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", 1024, 100, 100, true,
+      {CreateAdjacentList(adj_list_type, FileType::PARQUET)},
+      {CreatePropertyGroup({Property("row", int64())}, FileType::PARQUET)},
+      "edge/", InfoVersion::Parse("gar/v1").value());
+  // id is on the partitioned side; the other side is out of range on purpose,
+  // as it must not be checked
+  auto make_edge = [by_source](IdType id) {
+    return by_source ? builder::Edge(id, 5000) : builder::Edge(5000, id);
+  };
+  auto builder = builder::EdgesBuilder::Make(
+                     edge_info, "/tmp/edges_builder_vertex_id_range/",
+                     adj_list_type, 903, ValidateLevel::strong_validate)
+                     .value();
+
+  REQUIRE(builder->AddEdge(make_edge(0)).ok());
+  REQUIRE(builder->AddEdge(make_edge(902)).ok());
+  REQUIRE(builder->AddEdge(make_edge(903)).IsIndexError());
+  REQUIRE(builder->AddEdge(make_edge(-1)).IsIndexError());
+  REQUIRE(builder->GetNum() == 2);
+  REQUIRE(builder->Dump().ok());
+
+  builder->Clear();
+  builder->SetValidateLevel(ValidateLevel::weak_validate);
+  REQUIRE(builder->AddEdge(make_edge(903)).ok());
+  REQUIRE(builder->AddEdge(make_edge(-1)).ok());
+  builder->SetValidateLevel(ValidateLevel::no_validate);
+  REQUIRE(builder->AddEdge(make_edge(903)).ok());
+  REQUIRE(builder->AddEdge(make_edge(903), ValidateLevel::strong_validate)
+              .IsIndexError());
+
+  // Dump() still checks an edge that was added with a weaker level
+  builder->Clear();
+  builder->SetValidateLevel(ValidateLevel::strong_validate);
+  REQUIRE(builder->AddEdge(make_edge(903), ValidateLevel::no_validate).ok());
+  REQUIRE(builder->Dump().IsIndexError());
+}
+
 }  // namespace graphar

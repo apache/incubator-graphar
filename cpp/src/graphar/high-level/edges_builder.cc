@@ -185,6 +185,17 @@ Status EdgesBuilder::validate(const Edge& e,
             type->ToTypeName(), ", but got ", property.second.type().name());
       }
     }
+    // check the vertex id on the side used for partitioning
+    if (num_vertices_ >= 0) {
+      const bool by_dest = adj_list_type_ == AdjListType::unordered_by_dest ||
+                           adj_list_type_ == AdjListType::ordered_by_dest;
+      const IdType id = by_dest ? e.GetDestination() : e.GetSource();
+      if (id < 0 || id >= num_vertices_) {
+        return Status::IndexError(by_dest ? "Destination" : "Source",
+                                  " vertex id ", id, " is out of range [0, ",
+                                  num_vertices_, ").");
+      }
+    }
   }
   return Status::OK();
 }

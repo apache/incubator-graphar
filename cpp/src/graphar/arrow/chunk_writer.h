@@ -316,6 +316,10 @@ class VertexPropertyWriter {
  * operations without input_table, such as writing vertices/edges number or
  * copying file, the strong_validate is same as weak_validate.
  *
+ * Once the vertex count has been written with WriteVerticesNum,
+ * strong_validate also checks that the vertex ids of adj list tables, on the
+ * side used for partitioning, are in [0, count).
+ *
  */
 class EdgeChunkWriter {
  public:
@@ -371,6 +375,10 @@ class EdgeChunkWriter {
 
   /**
    * @brief Write the number of vertices into the file.
+   *
+   * The writer keeps the count. From then on, writes of adj list chunks with
+   * strong_validate reject vertex ids outside [0, count) on the side used for
+   * partitioning.
    *
    * @param count The number of vertices.
    * @param validate_level The validate level for this operation,
@@ -709,6 +717,17 @@ class EdgeChunkWriter {
                   ValidateLevel validate_level) const;
 
   /**
+   * @brief Check the vertex ids on the side used for partitioning against the
+   * vertex count. Only done with strong_validate and a known count.
+   *
+   * @param input_table The table containing the edge data.
+   * @param validate_level The validate level for this operation.
+   * @return Status: ok or Status::IndexError.
+   */
+  Status validateVertexIds(const std::shared_ptr<arrow::Table>& input_table,
+                           ValidateLevel validate_level) const;
+
+  /**
    * @brief Construct the offset table.
    *
    * @param input_table The table containing the edge data.
@@ -747,6 +766,8 @@ class EdgeChunkWriter {
   std::shared_ptr<EdgeInfo> edge_info_;
   IdType vertex_chunk_size_;
   IdType chunk_size_;
+  // set by WriteVerticesNum, -1 while unknown
+  mutable IdType vertices_num_ = -1;
   AdjListType adj_list_type_;
   std::string prefix_;
   std::shared_ptr<FileSystem> fs_;
