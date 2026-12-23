@@ -48,6 +48,7 @@ import org.apache.graphar.storage.local.LocalStorage;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.internal.column.columnindex.OffsetIndex;
 import org.junit.Test;
 
@@ -107,6 +108,7 @@ public class ParquetPhysicalWriterOffsetIndexTest {
             assertEquals(1, fileReader.getRowGroups().size());
             BlockMetaData rowGroup = fileReader.getRowGroups().get(0);
             for (ColumnChunkMetaData column : rowGroup.getColumns()) {
+                assertEquals(CompressionCodecName.ZSTD, column.getCodec());
                 OffsetIndex offsetIndex = fileReader.readOffsetIndex(column);
                 assertNotNull("Missing Offset Index for " + column.getPath(), offsetIndex);
                 assertEquals(
