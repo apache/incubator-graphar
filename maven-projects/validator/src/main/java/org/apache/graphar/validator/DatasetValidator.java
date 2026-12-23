@@ -304,6 +304,7 @@ public final class DatasetValidator {
                     adjacencyType,
                     layout,
                     Math.min(chunkSize, alignedCount - part * chunkSize),
+                    chunkSize,
                     edgeCount,
                     report);
         }
@@ -314,6 +315,7 @@ public final class DatasetValidator {
             FileType fileType,
             AdjListType layout,
             long partitionVertices,
+            long chunkSize,
             long edgeCount,
             ValidationReport.Collector report) {
         boolean present = exists(uri, report);
@@ -330,16 +332,24 @@ public final class DatasetValidator {
             report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
             return;
         }
-        OffsetCheck check = new OffsetCheck(edgeCount, report);
-        Schema schema =
-                new Schema(
-                        List.of(
-                                new Field(
-                                        OFFSET_COLUMN,
-                                        ColumnType.of(ColumnType.Kind.INT64),
-                                        false)));
-        long rows = scan(uri, fileType, schema, check, report);
-        if (rows >= 0 && rows != partitionVertices + 1) {
+        OffsetCheck check = new OffsetCheck(partitionVertices, edgeCount, report);
+        long rows =
+                scan(
+                        uri,
+                        fileType,
+                        offsetSchema(ColumnType.Kind.INT64),
+                        offsetSchema(ColumnType.Kind.INT32),
+                        check,
+                        report);
+        if (rows == chunkSize + 1 && rows > partitionVertices + 1 && check.isPadded()) {
+            report.add(
+                    ValidationIssue.Kind.LEGACY_PADDED_OFFSETS,
+                    uri,
+                    "Offsets are padded to "
+                            + rows
+                            + " rows, writers should store the partition vertex count plus one: "
+                            + (partitionVertices + 1));
+        } else if (rows >= 0 && rows != partitionVertices + 1) {
             report.add(
                     ValidationIssue.Kind.ROW_COUNT_MISMATCH,
                     uri,
@@ -392,10 +402,24 @@ public final class DatasetValidator {
         }
     }
 
+    private static Schema offsetSchema(ColumnType.Kind kind) {
+        return new Schema(List.of(new Field(OFFSET_COLUMN, ColumnType.of(kind), false)));
+    }
+
     private long scan(
             URI uri,
             FileType fileType,
             Schema expected,
+            RowCheck rowCheck,
+            ValidationReport.Collector report) {
+        return scan(uri, fileType, expected, null, rowCheck, report);
+    }
+
+    private long scan(
+            URI uri,
+            FileType fileType,
+            Schema expected,
+            Schema legacyOffsets,
             RowCheck rowCheck,
             ValidationReport.Collector report) {
         long rows = 0;
@@ -407,7 +431,12 @@ public final class DatasetValidator {
             boolean first = true;
             while (cursor.next()) {
                 RecordBatch batch = cursor.batch();
-                if (first && !sameSchema(expected, batch.schema())) {
+                if (first && legacyOffsets != null && sameSchema(legacyOffsets, batch.schema())) {
+                    report.add(
+                            ValidationIssue.Kind.LEGACY_INT32_OFFSETS,
+                            uri,
+                            "Offsets are stored as INT32, writers should use INT64.");
+                } else if (first && !sameSchema(expected, batch.schema())) {
                     schemaMatches = false;
                     report.add(
                             ValidationIssue.Kind.SCHEMA_MISMATCH,
@@ -662,12 +691,16 @@ public final class DatasetValidator {
     }
 
     private static final class OffsetCheck extends RowCheck {
+        private final long partitionVertices;
         private final long edgeCount;
         private final ValidationReport.Collector report;
         private long rows;
         private long previous;
+        private long end = -1;
 
-        private OffsetCheck(long edgeCount, ValidationReport.Collector report) {
+        private OffsetCheck(
+                long partitionVertices, long edgeCount, ValidationReport.Collector report) {
+            this.partitionVertices = partitionVertices;
             this.edgeCount = edgeCount;
             this.report = report;
         }
@@ -675,14 +708,17 @@ public final class DatasetValidator {
         @Override
         void check(RecordBatch batch, int row, URI uri) {
             Object value = batch.column(0).getObject(row);
-            if (!(value instanceof Long)) {
+            if (!(value instanceof Long) && !(value instanceof Integer)) {
                 report.add(
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
                         uri,
-                        "Offsets must be non-null INT64 values.");
+                        "Offsets must be non-null integers.");
                 return;
             }
-            long offset = (Long) value;
+            long offset = ((Number) value).longValue();
+            if (rows == partitionVertices) {
+                end = offset;
+            }
             if (rows == 0 ? offset != 0 : offset < previous) {
                 report.add(
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
@@ -691,6 +727,10 @@ public final class DatasetValidator {
             }
             previous = offset;
             rows++;
+        }
+
+        private boolean isPadded() {
+            return end == previous;
         }
 
         private void finish(URI uri) {

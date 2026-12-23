@@ -65,6 +65,24 @@ public final class ChunkMath {
         return elementCount == 0 ? 0 : 1 + (elementCount - 1) / chunkSize;
     }
 
+    /**
+     * Returns the number of elements in chunk {@code chunkIndex} of {@code elementCount} elements:
+     * {@code chunkSize} for every chunk but the last, which holds the remainder.
+     *
+     * @param elementCount a non-negative number of elements
+     * @param chunkSize a positive chunk size
+     * @param chunkIndex a chunk index in {@code [0, chunkCount(elementCount, chunkSize))}
+     * @return the number of elements of the chunk
+     */
+    public static long chunkWidth(long elementCount, long chunkSize, long chunkIndex) {
+        long chunks = chunkCount(elementCount, chunkSize);
+        if (chunkIndex < 0 || chunkIndex >= chunks) {
+            throw new IllegalArgumentException(
+                    "Chunk index must be in [0, " + chunks + "): " + chunkIndex);
+        }
+        return Math.min(chunkSize, elementCount - chunkIndex * chunkSize);
+    }
+
     static void validateElementId(long elementId) {
         if (elementId < 0) {
             throw new IllegalArgumentException("Element ID must be non-negative: " + elementId);
