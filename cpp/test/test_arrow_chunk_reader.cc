@@ -105,9 +105,21 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->GetColumnByName(GeneralParams::kVertexIndexCol) !=
               nullptr);
       REQUIRE(reader->GetChunkNum() == 10);
-      REQUIRE(reader->next_chunk().IsIndexError());
 
+      // ldbc_sample has 903 person vertices with 100 vertices per chunk, so
+      // vertex ids in [903, 1000) are within the last chunk but out of range.
+      // Out-of-range seeks must fail without changing the current position.
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(903).IsIndexError());
+      REQUIRE(reader->seek(999).IsIndexError());
+      // negative vertex id is out of range
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk(graphar::GetChunkVersion::V1);
+      REQUIRE(!result.has_error());
+      table = result.value();
+      REQUIRE(table->num_rows() == 3);
+
+      REQUIRE(reader->next_chunk().IsIndexError());
     }
 
     SECTION("GetChunkV2") {
@@ -151,9 +163,17 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->GetColumnByName(GeneralParams::kVertexIndexCol) !=
               nullptr);
       REQUIRE(reader->GetChunkNum() == 10);
-      REQUIRE(reader->next_chunk().IsIndexError());
 
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(903).IsIndexError());
+      REQUIRE(reader->seek(999).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk(graphar::GetChunkVersion::V2);
+      REQUIRE(!result.has_error());
+      table = result.value();
+      REQUIRE(table->num_rows() == 3);
+
+      REQUIRE(reader->next_chunk().IsIndexError());
     }
     SECTION("Auto select GetChunkVersion") {
       auto v_pg_name = vertex_info->GetPropertyGroup("firstName");
@@ -1844,6 +1864,159 @@ TEST_CASE_METHOD(GlobalFixture, "MultiRowGroupNeighborsTest") {
     auto maybe_reader_neighbors = maybe_reader.value()->GetNeighbors(frontier);
     REQUIRE(maybe_reader_neighbors.status().ok());
     REQUIRE(maybe_reader_neighbors.value() == neighbors);
+  }
+
+  fs::remove_all(dst_dir);
+}
+
+TEST_CASE_METHOD(GlobalFixture, "Int32OffsetTest") {
+  // the offset files of the neo4j sample graph are written by Spark, which
+  // stores the offsets as int32
+  std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
+  auto maybe_graph_info = GraphInfo::Load(path);
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+  const std::string& prefix = graph_info->GetPrefix();
+  std::string src_type = "Person", edge_type = "DIRECTED", dst_type = "Movie";
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+
+  auto first_value = [](const std::shared_ptr<arrow::Table>& table,
+                        const std::string& column) {
+    return std::static_pointer_cast<arrow::Int64Array>(
+               table->GetColumnByName(column)->chunk(0))
+        ->Value(0);
+  };
+
+  SECTION("GetAdjListOffsetOfVertex") {
+    auto by_src = util::GetAdjListOffsetOfVertex(
+        edge_info, prefix, AdjListType::ordered_by_source, 4);
+    REQUIRE(by_src.status().ok());
+    REQUIRE(by_src.value() == std::make_pair(IdType{0}, IdType{5}));
+    auto by_dst = util::GetAdjListOffsetOfVertex(
+        edge_info, prefix, AdjListType::ordered_by_dest, 0);
+    REQUIRE(by_dst.status().ok());
+    REQUIRE(by_dst.value() == std::make_pair(IdType{0}, IdType{2}));
+  }
+
+  SECTION("GetVertexDegrees") {
+    auto degrees = util::GetVertexDegrees(edge_info, prefix,
+                                          AdjListType::ordered_by_source, 0, 6);
+    REQUIRE(degrees.status().ok());
+    REQUIRE(degrees.value() == std::vector<IdType>{0, 0, 0, 0, 5, 5});
+  }
+
+  SECTION("GetVertexNeighbors") {
+    auto neighbors = util::GetVertexNeighbors(
+        edge_info, prefix, AdjListType::ordered_by_source, {4, 0, 5});
+    REQUIRE(neighbors.status().ok());
+    REQUIRE(neighbors.value().size() == 3);
+    REQUIRE(neighbors.value()[0].size() == 5);
+    REQUIRE(neighbors.value()[1].empty());
+    REQUIRE(neighbors.value()[2].size() == 5);
+  }
+
+  SECTION("AdjListOffsetArrowChunkReader") {
+    auto reader = AdjListOffsetArrowChunkReader::Make(
+                      graph_info, src_type, edge_type, dst_type,
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->seek(5).ok());
+    auto result = reader->GetChunk();
+    REQUIRE(result.status().ok());
+    auto array = result.value();
+    REQUIRE(array->type()->Equals(arrow::int64()));
+    REQUIRE(array->length() == 96);
+    auto offsets = std::static_pointer_cast<arrow::Int64Array>(array);
+    REQUIRE(offsets->Value(0) == 5);
+    REQUIRE(offsets->Value(1) == 10);
+  }
+
+  SECTION("AdjListArrowChunkReader") {
+    auto by_src =
+        AdjListArrowChunkReader::Make(graph_info, src_type, edge_type, dst_type,
+                                      AdjListType::ordered_by_source)
+            .value();
+    REQUIRE(by_src->seek_src(5).ok());
+    auto table = by_src->GetChunk().value();
+    REQUIRE(table->num_rows() == 30);
+    REQUIRE(first_value(table, GeneralParams::kSrcIndexCol) == 5);
+
+    auto by_dst =
+        AdjListArrowChunkReader::Make(graph_info, src_type, edge_type, dst_type,
+                                      AdjListType::ordered_by_dest)
+            .value();
+    REQUIRE(by_dst->seek_dst(1).ok());
+    table = by_dst->GetChunk().value();
+    REQUIRE(table->num_rows() == 42);
+    REQUIRE(first_value(table, GeneralParams::kDstIndexCol) == 1);
+  }
+
+  SECTION("AdjListPropertyArrowChunkReader") {
+    auto reader = AdjListPropertyArrowChunkReader::Make(
+                      graph_info, src_type, "REVIEWED", dst_type, "rating",
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->seek_src(131).ok());
+    auto table = reader->GetChunk().value();
+    REQUIRE(table->num_rows() == 8);
+    REQUIRE(first_value(table, "rating") == 45);
+  }
+}
+
+TEST_CASE_METHOD(GlobalFixture, "UnsupportedOffsetTypeTest") {
+  // copy the sample graph and store the offsets as double, which is not a
+  // supported offset type
+  namespace fs = std::filesystem;
+  std::string src_dir = test_data_dir + "/ldbc_sample/parquet";
+  fs::path dst_dir = fs::temp_directory_path() / "gar_unsupported_offset_type";
+  fs::remove_all(dst_dir);
+  fs::copy(src_dir, dst_dir, fs::copy_options::recursive);
+  arrow::DoubleBuilder builder;
+  REQUIRE(builder.AppendValues(std::vector<double>(101, 0)).ok());
+  auto offsets = builder.Finish().ValueOrDie();
+  auto table = arrow::Table::Make(
+      arrow::schema({arrow::field(GeneralParams::kOffsetCol, offsets->type())}),
+      {offsets});
+  for (const auto& layout : {"ordered_by_source", "ordered_by_dest"}) {
+    fs::path offset_dir =
+        dst_dir / "edge/person_knows_person" / layout / "offset";
+    for (const auto& entry : fs::directory_iterator(offset_dir)) {
+      auto output =
+          arrow::io::FileOutputStream::Open(entry.path().string()).ValueOrDie();
+      REQUIRE(parquet::arrow::WriteTable(*table, arrow::default_memory_pool(),
+                                         output, table->num_rows())
+                  .ok());
+      REQUIRE(output->Close().ok());
+    }
+  }
+
+  std::string src_type = "person", edge_type = "knows", dst_type = "person";
+  auto graph_info =
+      GraphInfo::Load((dst_dir / "ldbc_sample.graph.yml").string()).value();
+
+  SECTION("AdjListOffsetArrowChunkReader") {
+    auto reader = AdjListOffsetArrowChunkReader::Make(
+                      graph_info, src_type, edge_type, dst_type,
+                      AdjListType::ordered_by_source)
+                      .value();
+    REQUIRE(reader->GetChunk().status().IsTypeError());
+    // the rejected chunk must not be kept
+    REQUIRE(reader->GetChunk().status().IsTypeError());
+  }
+
+  SECTION("EdgeIter") {
+    auto by_src =
+        EdgesCollection::Make(graph_info, src_type, edge_type, dst_type,
+                              AdjListType::ordered_by_source)
+            .value();
+    auto it = by_src->begin();
+    REQUIRE(!it.first_src(by_src->begin(), 0));
+    auto by_dst = EdgesCollection::Make(graph_info, src_type, edge_type,
+                                        dst_type, AdjListType::ordered_by_dest)
+                      .value();
+    it = by_dst->begin();
+    REQUIRE(!it.first_dst(by_dst->begin(), 0));
   }
 
   fs::remove_all(dst_dir);

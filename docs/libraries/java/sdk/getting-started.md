@@ -113,6 +113,7 @@ Edges are read through an `ordered_by_source` adjacency list:
 OrderedSourceEdgeReader knows = graph.edge("person", "knows", "person");
 long edges = knows.edgeCount();
 long degree = knows.degree(297);
+DegreeStats stats = knows.degreeStats(); // maxDegree(), average(), verticesWithEdges()
 
 try (EdgeCursor cursor = knows.neighbors(297)) {
     while (cursor.next()) {
@@ -130,7 +131,7 @@ try (EdgeCursor cursor = knows.scanEdges(List.of("creationDate"))) {
 
 The read paths request only what they need:
 - `neighbors` reads the two offsets that bound the vertex, then only that row range of the adjacency chunks.
-- `degree` and `degrees` read offset chunks only.
+- `degree`, `degrees` and `degreeStats` read offset chunks only.
 - `scanEdges` streams the chunks one at a time.
 
 ## Write edges

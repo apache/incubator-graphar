@@ -153,6 +153,52 @@ public final class OrderedSourceEdgeReader {
     }
 
     /**
+     * Returns the out-degree statistics of all source vertices. Only offset chunks are read.
+     *
+     * @return the statistics
+     * @throws IOException if the vertex count file or an offset chunk cannot be read
+     */
+    public DegreeStats degreeStats() throws IOException {
+        return degreeStats(0, vertexCount());
+    }
+
+    /**
+     * Returns the out-degree statistics of the source vertices {@code [begin, endExclusive)}, for
+     * example of one vertex chunk. Reads the same offset chunks as {@link #degrees(long, long)},
+     * but holds the degrees of only a part of a large range in memory at a time.
+     *
+     * @param begin the first source vertex ID
+     * @param endExclusive the source vertex ID after the last one
+     * @return the statistics of the range
+     * @throws IOException if the vertex count file or an offset chunk cannot be read
+     */
+    public DegreeStats degreeStats(long begin, long endExclusive) throws IOException {
+        return degreeStats(begin, endExclusive, 1 << 20);
+    }
+
+    /** Reads parts of whole vertex chunks, with at most {@code maxVertices} if a chunk allows. */
+    DegreeStats degreeStats(long begin, long endExclusive, long maxVertices) throws IOException {
+        // Reads no offsets, but rejects a bad end before the first part is read.
+        degrees(endExclusive, endExclusive);
+        long chunkSize = edgeInfo().getSrcChunkSize();
+        long partSize = Math.max(1, maxVertices / chunkSize) * chunkSize;
+        long edgeCount = 0;
+        long verticesWithEdges = 0;
+        long max = 0;
+        long vertex = begin;
+        do {
+            long partEnd = vertex + Math.min(endExclusive - vertex, partSize - vertex % partSize);
+            for (long degree : degrees(vertex, partEnd)) {
+                edgeCount = Math.addExact(edgeCount, degree);
+                verticesWithEdges += degree > 0 ? 1 : 0;
+                max = Math.max(max, degree);
+            }
+            vertex = partEnd;
+        } while (vertex < endExclusive);
+        return new DegreeStats(endExclusive - begin, edgeCount, verticesWithEdges, max);
+    }
+
+    /**
      * Opens a cursor over every edge in adjacency order, without edge properties.
      *
      * @return the edge cursor
