@@ -45,9 +45,8 @@ class VertexPropertyChunkInfoReader {
 
   /**
    * @brief Sets chunk position indicator for reader by internal vertex id.
-   *    If internal vertex id is not found, will return Status::IndexError
-   * error. After seeking to an invalid vertex id, the next call to GetChunk
-   * function may undefined, e.g. return an non exist path.
+   *    If internal vertex id is out of range, will return Status::IndexError
+   * error and leave the current position unchanged.
    *
    * @param id the internal vertex id.
    */
@@ -112,6 +111,7 @@ class VertexPropertyChunkInfoReader {
   std::string prefix_;
   IdType chunk_index_;
   IdType chunk_num_;
+  IdType vertex_num_;
 };
 
 /** The chunk info reader for adj list topology chunk. */

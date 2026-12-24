@@ -47,15 +47,17 @@ VertexPropertyChunkInfoReader::VertexPropertyChunkInfoReader(
   base_dir += pg_path_prefix;
   GAR_ASSIGN_OR_RAISE_ERROR(chunk_num_,
                             util::GetVertexChunkNum(prefix_, vertex_info_));
+  GAR_ASSIGN_OR_RAISE_ERROR(vertex_num_,
+                            util::GetVertexNum(prefix_, vertex_info_));
 }
 
 Status VertexPropertyChunkInfoReader::seek(IdType id) {
-  chunk_index_ = id / vertex_info_->GetChunkSize();
-  if (chunk_index_ >= chunk_num_) {
+  if (id < 0 || id >= vertex_num_) {
     return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
-                              chunk_num_ * vertex_info_->GetChunkSize(),
-                              ") of vertex ", vertex_info_->GetType());
+                              vertex_num_, ") of vertex ",
+                              vertex_info_->GetType());
   }
+  chunk_index_ = id / vertex_info_->GetChunkSize();
   return Status::OK();
 }
 
