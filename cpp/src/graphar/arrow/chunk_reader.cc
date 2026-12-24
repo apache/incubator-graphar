@@ -219,6 +219,11 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
 }
 
 Status VertexPropertyArrowChunkReader::seek(IdType id) {
+  if (id < 0 || id >= vertex_num_) {
+    return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
+                              vertex_num_, ") of vertex ",
+                              vertex_info_->GetType());
+  }
   seek_id_ = id;
   IdType pre_chunk_index = chunk_index_;
   chunk_index_ = id / vertex_info_->GetChunkSize();
@@ -226,11 +231,6 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
     // TODO(@acezen): use a cache to avoid reloading the same chunk, could use
     //  a LRU cache.
     chunk_table_.reset();
-  }
-  if (chunk_index_ >= chunk_num_) {
-    return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
-                              chunk_num_ * vertex_info_->GetChunkSize(),
-                              ") of vertex ", vertex_info_->GetType());
   }
   return Status::OK();
 }
@@ -822,11 +822,25 @@ AdjListOffsetArrowChunkReader::GetChunk() {
         edge_info_->GetAdjListOffsetFilePath(chunk_index_, adj_list_type_));
     std::string path = prefix_ + chunk_file_path;
     auto file_type = edge_info_->GetAdjacentList(adj_list_type_)->GetFileType();
-    GAR_ASSIGN_OR_RAISE(chunk_table_, fs_->ReadFileToTable(path, file_type));
+    GAR_ASSIGN_OR_RAISE(auto table, fs_->ReadFileToTable(path, file_type));
+    auto offset_type = table->column(0)->type();
+    if (offset_type->id() != arrow::Type::INT64 &&
+        offset_type->id() != arrow::Type::INT32) {
+      return Status::TypeError("The offset column of ", path,
+                               " must be int64 or int32, but got ",
+                               offset_type->ToString());
+    }
     // The offset file may be read as several chunks (e.g., a Parquet file with
     // several row groups), combine them once to return a contiguous array.
-    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(chunk_table_,
-                                         chunk_table_->CombineChunks());
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(table, table->CombineChunks());
+    // Older files (e.g., the ones written by Spark) store the offsets as
+    // int32, cast them so that the returned offsets are always int64.
+    if (offset_type->id() == arrow::Type::INT32) {
+      auto field = table->field(0)->WithType(arrow::int64());
+      GAR_RETURN_NOT_OK(
+          CastTableWithSchema(table, arrow::schema({field}), &table));
+    }
+    chunk_table_ = table;
   }
   IdType row_offset = seek_id_ - chunk_index_ * vertex_chunk_size_;
   return util::CombineChunkedArray(chunk_table_->Slice(row_offset)->column(0));

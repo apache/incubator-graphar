@@ -19,8 +19,10 @@
 
 package org.apache.graphar.writer;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -33,8 +35,9 @@ public final class EdgeRecord {
     /**
      * Creates an edge.
      *
-     * <p>The property map is copied. It may hold null values, which are accepted only for
-     * properties that the edge metadata declares nullable.
+     * <p>The property map and its list values are copied, so the caller may reuse them. The map may
+     * hold null values, which are accepted only for properties that the edge metadata declares
+     * nullable.
      *
      * @param source the source vertex ID
      * @param destination the destination vertex ID
@@ -43,10 +46,15 @@ public final class EdgeRecord {
     public EdgeRecord(long source, long destination, Map<String, Object> properties) {
         this.source = source;
         this.destination = destination;
-        this.properties =
-                Collections.unmodifiableMap(
-                        new LinkedHashMap<>(
-                                Objects.requireNonNull(properties, "Properties cannot be null.")));
+        Map<String, Object> copy =
+                new LinkedHashMap<>(
+                        Objects.requireNonNull(properties, "Properties cannot be null."));
+        copy.replaceAll(
+                (name, value) ->
+                        value instanceof List<?>
+                                ? Collections.unmodifiableList(new ArrayList<>((List<?>) value))
+                                : value);
+        this.properties = Collections.unmodifiableMap(copy);
     }
 
     /**

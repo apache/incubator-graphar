@@ -215,6 +215,7 @@ public final class GraphWriter {
             group.forEach(properties::add);
         }
         ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
+        requireDistinctPaths(edgeInfo, layout, groups, files);
         URI vertexCountUri = edgeInfo.getVerticesNumFileUri(layout);
         if (writeMode == WriteMode.CREATE_NEW && files.exists(vertexCountUri)) {
             throw new FileAlreadyExistsException(files.resolve(vertexCountUri).toString());
@@ -355,21 +356,46 @@ public final class GraphWriter {
     /** Fails if two property groups would write the same chunk files. */
     private static void requireDistinctPaths(
             VertexInfo vertexInfo, List<PropertyGroup> groups, ControlFiles files) {
-        Map<URI, PropertyGroup> owners = new HashMap<>();
+        Map<URI, String> owners = new HashMap<>();
         for (PropertyGroup group : groups) {
-            URI chunk = files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)).normalize();
-            PropertyGroup other = owners.putIfAbsent(chunk, group);
-            if (other != null) {
-                throw new IllegalArgumentException(
-                        "Property groups "
-                                + other
-                                + " and "
-                                + group
-                                + " of vertex type '"
-                                + vertexInfo.getType()
-                                + "' write the same file: "
-                                + chunk);
-            }
+            requireUnowned(
+                    owners,
+                    files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)),
+                    "property group " + group);
+        }
+    }
+
+    /**
+     * Fails if two adjacency lists, or an adjacency list and a property group, or two property
+     * groups would write the same chunk files.
+     */
+    private static void requireDistinctPaths(
+            EdgeInfo edgeInfo, AdjListType layout, List<PropertyGroup> groups, ControlFiles files) {
+        Map<URI, String> owners = new HashMap<>();
+        for (AdjListType declared : edgeInfo.getAdjacentLists().keySet()) {
+            requireUnowned(
+                    owners,
+                    files.resolve(edgeInfo.getAdjacentListChunkUri(declared, 0, 0)),
+                    "adjacency list " + declared);
+        }
+        for (PropertyGroup group : groups) {
+            requireUnowned(
+                    owners,
+                    files.resolve(edgeInfo.getPropertyGroupChunkUri(group, layout, 0, 0)),
+                    "property group " + group);
+        }
+    }
+
+    private static void requireUnowned(Map<URI, String> owners, URI chunk, String owner) {
+        String other = owners.putIfAbsent(chunk.normalize(), owner);
+        if (other != null) {
+            throw new IllegalArgumentException(
+                    "The "
+                            + other
+                            + " and the "
+                            + owner
+                            + " write the same file: "
+                            + chunk.normalize());
         }
     }
 
