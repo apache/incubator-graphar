@@ -42,6 +42,8 @@ import org.apache.graphar.io.Schema;
 import org.apache.graphar.storage.InputFile;
 import org.apache.graphar.storage.Storage;
 import org.apache.parquet.ParquetReadOptions;
+import org.apache.parquet.conf.HadoopParquetConfiguration;
+import org.apache.parquet.conf.ParquetConfiguration;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.io.SeekableInputStream;
@@ -68,6 +70,12 @@ public final class ParquetPhysicalReader implements PhysicalReader {
 
     private final Storage storage;
     private final FooterCache footers;
+
+    /**
+     * The Hadoop configuration of every read. A new one parses the Hadoop XML files again, which
+     * takes longer than a small range read itself.
+     */
+    private final ParquetConfiguration configuration = new HadoopParquetConfiguration();
 
     /**
      * Creates a reader that resolves each request URI through {@code storage} and parses the footer
@@ -149,7 +157,7 @@ public final class ParquetPhysicalReader implements PhysicalReader {
      * returned reader owns the stream opened here and closes it.
      */
     private ParquetFileReader open(URI uri, ParquetInputFile file) throws IOException {
-        ParquetReadOptions options = ParquetReadOptions.builder().build();
+        ParquetReadOptions options = ParquetReadOptions.builder(configuration).build();
         long size = file.getLength();
         ParquetMetadata remembered = footers.get(uri, size);
         SeekableInputStream stream = file.newStream();

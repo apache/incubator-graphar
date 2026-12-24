@@ -40,6 +40,7 @@ import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
 import org.apache.graphar.info.type.DataType;
 import org.apache.graphar.io.parquet.ParquetPhysicalReader;
+import org.apache.graphar.reader.DegreeStats;
 import org.apache.graphar.reader.EdgeCursor;
 import org.apache.graphar.reader.GraphEdge;
 import org.apache.graphar.reader.GraphReader;
@@ -185,6 +186,19 @@ public class GraphWriterRoundTripTest {
     }
 
     @Test
+    public void degreeStatsCountVerticesWithoutEdges() throws Exception {
+        // Chunks of 4 vertices: one with edges, one without, one partial with edges.
+        OrderedSourceEdgeReader edges =
+                reopen(10, edgeOf(1, 0), edgeOf(1, 2), edgeOf(9, 1), edgeOf(9, 2), edgeOf(9, 3));
+
+        assertStats(edges.degreeStats(), 10, 5, 2, 3);
+        assertStats(edges.degreeStats(0, 4), 4, 2, 1, 2);
+        assertStats(edges.degreeStats(4, 8), 4, 0, 0, 0);
+        assertStats(reopen(5).degreeStats(), 5, 0, 0, 0);
+        assertStats(reopen(0).degreeStats(), 0, 0, 0, 0);
+    }
+
+    @Test
     public void orderedByDestinationIsSortedAndAlignedInDirectParquetReads() throws Exception {
         Path root = temporaryFolder.newFolder().toPath();
         GraphInfo graph = TestGraphs.graph(edgeInfo(), root.toUri());
@@ -233,6 +247,30 @@ public class GraphWriterRoundTripTest {
             total += inPartition.size();
         }
         assertEquals(9, total);
+    }
+
+    private OrderedSourceEdgeReader reopen(long vertices, EdgeRecord... edges) throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        EdgeInfo edgeInfo = TestGraphs.edge(3, 4);
+        GraphInfo graph = TestGraphs.graph(edgeInfo, root.toUri());
+        TestGraphs.writer(graph, root)
+                .writeEdges(
+                        edgeInfo,
+                        BY_SOURCE,
+                        vertices,
+                        List.of(edges).iterator(),
+                        EdgeWriteOptions.defaults());
+        return new GraphReader(graph, root.toUri(), STORAGE, new ParquetPhysicalReader(STORAGE))
+                .edge("person", "knows", "person");
+    }
+
+    private static void assertStats(
+            DegreeStats stats, long vertices, long edges, long withEdges, long max) {
+        assertEquals(vertices, stats.vertexCount());
+        assertEquals(edges, stats.edgeCount());
+        assertEquals(withEdges, stats.verticesWithEdges());
+        assertEquals(max, stats.maxDegree());
+        assertEquals(vertices == 0 ? 0 : (double) edges / vertices, stats.average(), 0);
     }
 
     private static String format(long source, long destination, Map<String, Object> properties) {

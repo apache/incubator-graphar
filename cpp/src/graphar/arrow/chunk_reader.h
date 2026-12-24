@@ -82,9 +82,8 @@ class VertexPropertyArrowChunkReader {
                                  util::FilterOptions options = {});
   /**
    * @brief Sets chunk position indicator for reader by internal vertex id.
-   *    If internal vertex id is not found, will return Status::IndexError
-   * error. After seeking to an invalid vertex id, the next call to GetChunk
-   * function may undefined, e.g. return an non exist path.
+   *    If internal vertex id is out of range, will return Status::IndexError
+   * error and leave the current position unchanged.
    *
    * @param id the vertex id.
    */
@@ -434,6 +433,8 @@ class AdjListOffsetArrowChunkReader {
 
   /**
    * @brief Get the current offset chunk as arrow::Array.
+   *
+   * The offsets are returned as int64, even if the file stores them as int32.
    */
   Result<std::shared_ptr<arrow::Array>> GetChunk();
 
