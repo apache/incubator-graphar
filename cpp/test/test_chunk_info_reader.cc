@@ -77,10 +77,19 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       chunk_path = maybe_chunk_path.value();
       REQUIRE(chunk_path ==
               test_data_dir + "/ldbc_sample/parquet/vertex/person/id/chunk9");
+      // ldbc_sample has 903 person vertices with 100 vertices per chunk, so
+      // vertex ids in [903, 1000) are within the last chunk but out of range.
+      // Out-of-range seeks must fail without changing the current position.
+      REQUIRE(reader->seek(903).IsIndexError());
+      REQUIRE(reader->seek(999).IsIndexError());
+      REQUIRE(reader->seek(100000).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() ==
+              test_data_dir + "/ldbc_sample/parquet/vertex/person/id/chunk9");
       // now is end of the chunks
       REQUIRE(reader->next_chunk().IsIndexError());
-      // test seek the id not in the chunks
-      REQUIRE(reader->seek(100000).IsIndexError());
     }
 
     SECTION("Make from graph info and property group") {
