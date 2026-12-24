@@ -433,6 +433,8 @@ class AdjListOffsetArrowChunkReader {
 
   /**
    * @brief Get the current offset chunk as arrow::Array.
+   *
+   * The offsets are returned as int64, even if the file stores them as int32.
    */
   Result<std::shared_ptr<arrow::Array>> GetChunk();
 
