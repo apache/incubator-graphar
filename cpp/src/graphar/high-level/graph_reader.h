@@ -216,7 +216,7 @@ class VertexIter {
       }
     }
 
-    return Vertex(cur_offset_, readers_);
+    return Vertex(id(), readers_);
   }
 
   /** Get the vertex id of the current offset. */

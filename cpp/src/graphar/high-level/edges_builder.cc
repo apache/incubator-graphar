@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include <algorithm>
+
 #include "arrow/api.h"
 
 #include "graphar/convert_to_arrow_type.h"
@@ -327,8 +329,9 @@ Result<std::shared_ptr<arrow::Table>> EdgesBuilder::convertToTable(
 Result<std::shared_ptr<arrow::Table>> EdgesBuilder::getOffsetTable(
     IdType vertex_chunk_index, const std::vector<Edge>& edges) {
   arrow::Int64Builder builder;
+  // the last vertex chunk may hold fewer vertices: one offset per vertex + 1
   IdType begin_index = vertex_chunk_index * vertex_chunk_size_,
-         end_index = begin_index + vertex_chunk_size_;
+         end_index = std::min(begin_index + vertex_chunk_size_, num_vertices_);
   RETURN_NOT_ARROW_OK(builder.Append(0));
 
   std::vector<std::shared_ptr<arrow::Array>> arrays;

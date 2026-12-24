@@ -32,6 +32,11 @@ import java.util.Set;
 /**
  * An immutable physical read operation. Filters are combined with logical AND and may require a
  * backend to read columns that are not in the requested output projection.
+ *
+ * <p>An optional expected schema tells the backend which columns and types the caller expects in
+ * the file. Formats that store their own types, such as Parquet, may ignore it. Formats that store
+ * text only, such as CSV, need it to decode values; it is a type hint, not a projection, and it is
+ * not a capability that a backend applies or declines.
  */
 public final class ReadRequest {
     private final URI uri;
@@ -39,6 +44,7 @@ public final class ReadRequest {
     private final RowRange rowRange;
     private final List<Filter> filters;
     private final Long limit;
+    private final Schema expectedSchema;
 
     private ReadRequest(Builder builder) {
         this.uri = Objects.requireNonNull(builder.uri, "A read URI cannot be null.");
@@ -46,6 +52,7 @@ public final class ReadRequest {
         this.rowRange = builder.rowRange;
         this.filters = List.copyOf(builder.filters);
         this.limit = builder.limit;
+        this.expectedSchema = builder.expectedSchema;
     }
 
     /** Starts a request for {@code uri} with every available column selected. */
@@ -76,6 +83,11 @@ public final class ReadRequest {
     /** Returns the optional maximum number of output rows; zero is a valid limit. */
     public OptionalLong limit() {
         return limit == null ? OptionalLong.empty() : OptionalLong.of(limit);
+    }
+
+    /** Returns the columns and types the caller expects in the file, if it declared them. */
+    public Optional<Schema> expectedSchema() {
+        return Optional.ofNullable(expectedSchema);
     }
 
     /** Returns every physical optimization requested by this operation. */
@@ -109,12 +121,13 @@ public final class ReadRequest {
                 && projection.equals(that.projection)
                 && Objects.equals(rowRange, that.rowRange)
                 && filters.equals(that.filters)
-                && Objects.equals(limit, that.limit);
+                && Objects.equals(limit, that.limit)
+                && Objects.equals(expectedSchema, that.expectedSchema);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(uri, projection, rowRange, filters, limit);
+        return Objects.hash(uri, projection, rowRange, filters, limit, expectedSchema);
     }
 
     /** Builder for immutable {@link ReadRequest} values. */
@@ -124,6 +137,7 @@ public final class ReadRequest {
         private RowRange rowRange;
         private List<Filter> filters = List.of();
         private Long limit;
+        private Schema expectedSchema;
 
         private Builder(URI uri) {
             this.uri = Objects.requireNonNull(uri, "A read URI cannot be null.");
@@ -158,6 +172,13 @@ public final class ReadRequest {
                 throw new IllegalArgumentException("A read limit cannot be negative.");
             }
             this.limit = limit;
+            return this;
+        }
+
+        /** Declares the columns and types the caller expects in the file. */
+        public Builder expectedSchema(Schema expectedSchema) {
+            this.expectedSchema =
+                    Objects.requireNonNull(expectedSchema, "An expected schema cannot be null.");
             return this;
         }
 

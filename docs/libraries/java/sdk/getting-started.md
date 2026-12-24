@@ -97,6 +97,7 @@ Edges are read through an `ordered_by_source` adjacency list:
 OrderedSourceEdgeReader knows = graph.edge("person", "knows", "person");
 long edges = knows.edgeCount();
 long degree = knows.degree(297);
+DegreeStats stats = knows.degreeStats(); // maxDegree(), average(), verticesWithEdges()
 
 try (EdgeCursor cursor = knows.neighbors(297)) {
     while (cursor.next()) {
@@ -114,7 +115,7 @@ try (EdgeCursor cursor = knows.scanEdges(List.of("creationDate"))) {
 
 The read paths request only what they need:
 - `neighbors` reads the two offsets that bound the vertex, then only that row range of the adjacency chunks.
-- `degree` and `degrees` read offset chunks only.
+- `degree`, `degrees` and `degreeStats` read offset chunks only.
 - `scanEdges` streams the chunks one at a time.
 
 ## Write edges
@@ -162,7 +163,7 @@ if (!report.isValid()) {
 }
 ```
 
-A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location.
+A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location. Offsets in an older layout, stored as INT32 or padded to the vertex chunk size, are reported as warnings: `issue.kind().isWarning()` is `true`, and the dataset stays valid.
 
 ## Coming from the FastFFI library
 
