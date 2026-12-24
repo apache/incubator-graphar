@@ -105,9 +105,21 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->GetColumnByName(GeneralParams::kVertexIndexCol) !=
               nullptr);
       REQUIRE(reader->GetChunkNum() == 10);
-      REQUIRE(reader->next_chunk().IsIndexError());
 
+      // ldbc_sample has 903 person vertices with 100 vertices per chunk, so
+      // vertex ids in [903, 1000) are within the last chunk but out of range.
+      // Out-of-range seeks must fail without changing the current position.
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(903).IsIndexError());
+      REQUIRE(reader->seek(999).IsIndexError());
+      // negative vertex id is out of range
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk(graphar::GetChunkVersion::V1);
+      REQUIRE(!result.has_error());
+      table = result.value();
+      REQUIRE(table->num_rows() == 3);
+
+      REQUIRE(reader->next_chunk().IsIndexError());
     }
 
     SECTION("GetChunkV2") {
@@ -151,9 +163,17 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->GetColumnByName(GeneralParams::kVertexIndexCol) !=
               nullptr);
       REQUIRE(reader->GetChunkNum() == 10);
-      REQUIRE(reader->next_chunk().IsIndexError());
 
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(903).IsIndexError());
+      REQUIRE(reader->seek(999).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk(graphar::GetChunkVersion::V2);
+      REQUIRE(!result.has_error());
+      table = result.value();
+      REQUIRE(table->num_rows() == 3);
+
+      REQUIRE(reader->next_chunk().IsIndexError());
     }
     SECTION("Auto select GetChunkVersion") {
       auto v_pg_name = vertex_info->GetPropertyGroup("firstName");
