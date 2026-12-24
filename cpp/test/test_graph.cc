@@ -328,6 +328,22 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     REQUIRE(count == 128);
     auto last_invalid_vertex = *(vertices->end() + -1);
     REQUIRE(last_invalid_vertex.property<int64_t>(property).has_error());
+
+    // Movie.tagline is a nullable string property whose chunk contains a null
+    // value, which should stay null instead of being read as an empty string
+    auto movie_vertices = VerticesCollection::Make(graph_info, "Movie").value();
+    int null_tagline_count = 0;
+    for (auto it = movie_vertices->begin(); it != movie_vertices->end(); ++it) {
+      auto vertex = *it;
+      if (!vertex.IsValid("tagline")) {
+        auto tagline = vertex.property<std::string>("tagline");
+        REQUIRE(tagline.status().IsTypeError());
+        null_tagline_count++;
+      } else {
+        REQUIRE(vertex.property<std::string>("tagline").has_value());
+      }
+    }
+    REQUIRE(null_tagline_count == 1);
   }
 
   SECTION("EdgeIterator") {
