@@ -87,6 +87,32 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
             it_begin.property<int64_t>("id").value());
   }
 
+  SECTION("FindOutOfRangeVertex") {
+    auto maybe_vertices_collection =
+        VerticesCollection::Make(graph_info, "person");
+    REQUIRE(!maybe_vertices_collection.has_error());
+    auto vertices = maybe_vertices_collection.value();
+    REQUIRE(vertices->size() == expectedTotalCount);
+
+    // ldbc_sample has 903 person vertices, so ids in [903, 1000) fall within
+    // the last chunk but are out of range. Accessing them must return an error
+    // instead of silently returning another vertex's data.
+    std::vector<IdType> invalid_ids = {static_cast<IdType>(expectedTotalCount),
+                                       999, 1024, -1};
+    for (auto id : invalid_ids) {
+      auto it = vertices->find(id);
+      auto maybe_first_name = it.property<std::string>("firstName");
+      REQUIRE(maybe_first_name.has_error());
+      REQUIRE(maybe_first_name.error().IsIndexError());
+      REQUIRE_THROWS_AS(*it, std::runtime_error);
+    }
+
+    // the last valid vertex id still works
+    auto last = vertices->find(static_cast<IdType>(expectedTotalCount) - 1);
+    auto maybe_last_name = last.property<std::string>("firstName");
+    REQUIRE(maybe_last_name.has_value());
+  }
+
   SECTION("VerticesCollectionFilterByLabel") {
     std::string path = test_data_dir + "/ldbc/parquet/" + "ldbc.graph.yml";
     auto maybe_graph_info = GraphInfo::Load(path);
@@ -115,6 +141,11 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       size_t count = 0;
       for (auto it = filtered_vertices->begin(); it != filtered_vertices->end();
            ++it) {
+        // the dereferenced vertex must carry the real vertex id, not the
+        // offset into the filtered result
+        auto vertex = *it;
+        REQUIRE(vertex.id() == it.id());
+        REQUIRE(vertex.id() == filtered_ids[count]);
         count++;
       }
       REQUIRE(count == filtered_ids.size());
@@ -451,6 +482,9 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     // Iterate and verify hasLabel works correctly on filtered collection
     for (auto it = vertices->begin(); it != vertices->end(); ++it) {
       REQUIRE(it.id() >= 0);
+      // the dereferenced vertex must carry the real vertex id
+      auto vertex = *it;
+      REQUIRE(vertex.id() == it.id());
       // university vertices should have label "university" as true
       auto has_university = it.hasLabel("university");
       REQUIRE(!has_university.has_error());
@@ -460,6 +494,20 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       REQUIRE(!has_company.has_error());
       REQUIRE(!has_company.value());
     }
+
+    // out-of-range vertex id must propagate the label reader seek failure
+    auto maybe_all_organisations =
+        VerticesCollection::Make(ldbc_graph_info, "organisation");
+    REQUIRE(!maybe_all_organisations.has_error());
+    auto all_organisations = maybe_all_organisations.value();
+    auto invalid_it =
+        all_organisations->find(static_cast<IdType>(all_organisations->size()));
+    auto maybe_has_label = invalid_it.hasLabel("university");
+    REQUIRE(maybe_has_label.has_error());
+    REQUIRE(maybe_has_label.error().IsIndexError());
+    auto maybe_labels = invalid_it.label();
+    REQUIRE(maybe_labels.has_error());
+    REQUIRE(maybe_labels.error().IsIndexError());
   }
 }
 
@@ -514,5 +562,47 @@ TEST_CASE("EdgeIteratorFullLastChunk") {
             it.source() * 10 + it.destination());
   }
   REQUIRE(actual == expected);
+}
+
+TEST_CASE_METHOD(GlobalFixture, "EdgesCollectionWithInt32Offsets") {
+  // the offset files of the neo4j sample graph store the offsets as int32
+  std::string path = test_data_dir + "/neo4j/MovieGraph.graph.yml";
+  auto maybe_graph_info = GraphInfo::Load(path);
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+
+  SECTION("ordered_by_source") {
+    auto edges = EdgesCollection::Make(graph_info, "Person", "DIRECTED",
+                                       "Movie", AdjListType::ordered_by_source)
+                     .value();
+    for (IdType id : {4, 5}) {
+      auto it = edges->begin();
+      REQUIRE(it.first_src(edges->begin(), id));
+      REQUIRE(it.source() == id);
+      REQUIRE(it.destination() == 24);
+
+      auto found = edges->find_src(id, edges->begin());
+      REQUIRE(found != edges->end());
+      REQUIRE(found.source() == id);
+      REQUIRE(found.destination() == 24);
+    }
+  }
+
+  SECTION("ordered_by_dest") {
+    auto edges = EdgesCollection::Make(graph_info, "Person", "DIRECTED",
+                                       "Movie", AdjListType::ordered_by_dest)
+                     .value();
+    for (IdType id : {0, 1}) {
+      auto it = edges->begin();
+      REQUIRE(it.first_dst(edges->begin(), id));
+      REQUIRE(it.destination() == id);
+      REQUIRE(it.source() == 5);
+
+      auto found = edges->find_dst(id, edges->begin());
+      REQUIRE(found != edges->end());
+      REQUIRE(found.destination() == id);
+      REQUIRE(found.source() == 5);
+    }
+  }
 }
 }  // namespace graphar

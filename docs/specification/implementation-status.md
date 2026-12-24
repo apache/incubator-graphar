@@ -34,7 +34,7 @@ All libraries currently follow version 1.0.0 of the GraphAr format.
 
 | Format                      | C++     | Java    | Scala | Python     |
 |-----------------------------|---------|---------|-------|------------|
-| CSV                         | R/W     |         | R/W   | R/W (2)    |
+| CSV                         | R/W     | R/W     | R/W   | R/W (2)    |
 | ORC                         | R/W     |         | R/W   | R/W (2)    |
 | Parquet                     | R/W     | R/W     | R/W   | R/W (2)    |
 | JSON                        | R       |         | R/W   | R/W (2)    |

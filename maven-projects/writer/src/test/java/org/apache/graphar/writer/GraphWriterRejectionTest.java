@@ -24,9 +24,11 @@ import static org.apache.graphar.writer.TestGraphs.BY_SOURCE;
 import static org.apache.graphar.writer.TestGraphs.edgeOf;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.graphar.info.EdgeInfo;
@@ -105,6 +107,56 @@ public class GraphWriterRejectionTest {
 
     private void rejects(AdjListType layout, EdgeRecord... edges) throws Exception {
         rejects(edgeInfo, layout, edges);
+    }
+
+    @Test
+    public void rejectsChunksThatShareAPathBeforeWriting() throws Exception {
+        Property weight = new Property("weight", DataType.DOUBLE, false, true);
+        Property since = new Property("since", DataType.INT64, false, true);
+        List<EdgeInfo> shared =
+                List.of(
+                        TestGraphs.edge(
+                                3,
+                                4,
+                                TestGraphs.group("same/", weight),
+                                TestGraphs.group("./same/", since)),
+                        TestGraphs.edge(3, 4, TestGraphs.group("adj_list/", weight, since)));
+        for (EdgeInfo info : shared) {
+            Path root = temporaryFolder.newFolder().toPath();
+            GraphWriter writer =
+                    new GraphWriter(
+                            TestGraphs.graph(info, root.toUri()),
+                            root.toUri(),
+                            TestGraphs.STORAGE,
+                            new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                            WriteMode.OVERWRITE);
+
+            IllegalArgumentException error =
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () ->
+                                    writer.writeEdges(
+                                            info,
+                                            AdjListType.ordered_by_source,
+                                            VERTICES,
+                                            List.of(edgeOf(1, 2, "weight", 0.5, "since", 3L))
+                                                    .iterator(),
+                                            EdgeWriteOptions.defaults()));
+
+            assertTrue(error.getMessage(), error.getMessage().contains("write the same file"));
+            assertEquals(List.of(), TestGraphs.files(root));
+        }
+    }
+
+    @Test
+    public void copiesListsThatTheInputReuses() {
+        List<Object> reused = new ArrayList<>(List.of(1L));
+        EdgeRecord record = edgeOf(0, 1, "scores", reused);
+
+        reused.set(0, 2L);
+        reused.add(null);
+
+        assertEquals(List.of(1L), record.properties().get("scores"));
     }
 
     @Test

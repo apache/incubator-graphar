@@ -394,6 +394,18 @@ TEST_CASE_METHOD(GlobalFixture, "test_edges_builder") {
     REQUIRE(builder2->AddPropertyColumn("creationDate", value_map).ok());
     REQUIRE(builder2->Dump().ok());
 
+    // the offset chunk has one row per vertex + 1, also the last one
+    for (auto [chunk, rows] : {std::pair{0, 101}, std::pair{9, 4}}) {
+      std::unique_ptr<parquet::arrow::FileReader> offset_reader;
+      REQUIRE(graphar::util::OpenParquetArrowReader(
+                  "/tmp/edge/person_knows_person/ordered_by_dest/offset/chunk" +
+                      std::to_string(chunk),
+                  arrow::default_memory_pool(), &offset_reader)
+                  .ok());
+      auto offset_table = ReadParquetTable(offset_reader.get()).ValueOrDie();
+      REQUIRE(offset_table->num_rows() == rows);
+    }
+
     // verify: read back and check
     auto parquet_file =
         "/tmp/edge/person_knows_person/ordered_by_dest/creationDate/part0/"

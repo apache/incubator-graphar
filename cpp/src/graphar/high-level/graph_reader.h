@@ -205,18 +205,18 @@ class VertexIter {
         filtered_ids_(other.filtered_ids_) {}
 
   /** Construct and return the vertex of the current offset. */
-  Vertex operator*() noexcept {
+  Vertex operator*() {
     if (is_filtered_) {
       for (auto& reader : readers_) {
-        reader.seek(filtered_ids_[cur_offset_]);
+        GAR_RAISE_ERROR_NOT_OK(reader.seek(filtered_ids_[cur_offset_]));
       }
     } else {
       for (auto& reader : readers_) {
-        reader.seek(cur_offset_);
+        GAR_RAISE_ERROR_NOT_OK(reader.seek(cur_offset_));
       }
     }
 
-    return Vertex(cur_offset_, readers_);
+    return Vertex(id(), readers_);
   }
 
   /** Get the vertex id of the current offset. */
@@ -234,7 +234,7 @@ class VertexIter {
     std::shared_ptr<arrow::ChunkedArray> column(nullptr);
     if (is_filtered_) {
       for (auto& reader : readers_) {
-        reader.seek(filtered_ids_[cur_offset_]);
+        GAR_RETURN_NOT_OK(reader.seek(filtered_ids_[cur_offset_]));
         GAR_ASSIGN_OR_RAISE(auto chunk_table,
                             reader.GetChunk(graphar::GetChunkVersion::V1));
         column = util::GetArrowColumnByName(chunk_table, property);
@@ -244,7 +244,7 @@ class VertexIter {
       }
     } else {
       for (auto& reader : readers_) {
-        reader.seek(cur_offset_);
+        GAR_RETURN_NOT_OK(reader.seek(cur_offset_));
         GAR_ASSIGN_OR_RAISE(auto chunk_table,
                             reader.GetChunk(graphar::GetChunkVersion::V1));
         column = util::GetArrowColumnByName(chunk_table, property);

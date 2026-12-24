@@ -112,9 +112,9 @@ Vertex::Vertex(IdType id,
 Result<bool> VertexIter::hasLabel(const std::string& label) noexcept {
   std::shared_ptr<arrow::ChunkedArray> column(nullptr);
   if (is_filtered_) {
-    label_reader_.seek(filtered_ids_[cur_offset_]);
+    GAR_RETURN_NOT_OK(label_reader_.seek(filtered_ids_[cur_offset_]));
   } else {
-    label_reader_.seek(cur_offset_);
+    GAR_RETURN_NOT_OK(label_reader_.seek(cur_offset_));
   }
   GAR_ASSIGN_OR_RAISE(auto chunk_table, label_reader_.GetLabelChunk());
   column = util::GetArrowColumnByName(chunk_table, label);
@@ -131,9 +131,9 @@ Result<std::vector<std::string>> VertexIter::label() noexcept {
   std::shared_ptr<arrow::ChunkedArray> column(nullptr);
   std::vector<std::string> vertex_label;
   if (is_filtered_) {
-    label_reader_.seek(filtered_ids_[cur_offset_]);
+    GAR_RETURN_NOT_OK(label_reader_.seek(filtered_ids_[cur_offset_]));
   } else {
-    label_reader_.seek(cur_offset_);
+    GAR_RETURN_NOT_OK(label_reader_.seek(cur_offset_));
   }
   GAR_ASSIGN_OR_RAISE(auto chunk_table, label_reader_.GetLabelChunk());
   for (auto label : labels_) {
@@ -289,7 +289,7 @@ Result<std::vector<IdType>> VerticesCollection::filter(
   if (is_filtered_) {
     for (int chunk_idx : valid_chunk_) {
       // how to iterate valid_chunk_?
-      filter_reader->seek(chunk_idx * CHUNK_SIZE);
+      GAR_RETURN_NOT_OK(filter_reader->seek(chunk_idx * CHUNK_SIZE));
       auto filter_result =
           filter_reader->GetChunk(graphar::GetChunkVersion::V1);
       auto filter_table = filter_result.value();

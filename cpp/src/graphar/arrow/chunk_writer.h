@@ -375,6 +375,8 @@ class EdgeChunkWriter {
    * @param count The number of vertices.
    * @param validate_level The validate level for this operation,
    * which is the writer's validate level by default.
+   * The count is kept, so later offset chunks are not padded past it.
+   *
    * @return Status: ok or error.
    */
   Status WriteVerticesNum(
@@ -747,6 +749,8 @@ class EdgeChunkWriter {
   std::shared_ptr<EdgeInfo> edge_info_;
   IdType vertex_chunk_size_;
   IdType chunk_size_;
+  // set by WriteVerticesNum; -1 pads the last offset chunk as before
+  mutable IdType vertices_num_ = -1;
   AdjListType adj_list_type_;
   std::string prefix_;
   std::shared_ptr<FileSystem> fs_;

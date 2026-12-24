@@ -23,6 +23,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,8 +70,7 @@ public final class DatasetValidator {
     private static final String MISSING = "Metadata-addressable GraphAr file is missing.";
 
     private final Storage storage;
-    private final PhysicalReader physicalReader;
-    private final Set<FileType> readableFileTypes;
+    private final Map<FileType, PhysicalReader> readers;
 
     /**
      * Creates a validator that reads Parquet files.
@@ -82,6 +83,26 @@ public final class DatasetValidator {
     }
 
     /**
+     * Creates a validator that decodes each file type with its own reader.
+     *
+     * @param storage the storage that holds the dataset
+     * @param readers the reader for each file type; metadata that declares a type without a reader
+     *     is reported instead of read
+     */
+    public DatasetValidator(Storage storage, Map<FileType, PhysicalReader> readers) {
+        this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
+        Objects.requireNonNull(readers, "Readers cannot be null.");
+        EnumMap<FileType, PhysicalReader> copy = new EnumMap<>(FileType.class);
+        readers.forEach(
+                (type, reader) ->
+                        copy.put(
+                                Objects.requireNonNull(type, "A file type cannot be null."),
+                                Objects.requireNonNull(
+                                        reader, "The reader for " + type + " cannot be null.")));
+        this.readers = Collections.unmodifiableMap(copy);
+    }
+
+    /**
      * Creates a validator for the given file types.
      *
      * @param storage the storage that holds the dataset
@@ -91,13 +112,18 @@ public final class DatasetValidator {
      */
     public DatasetValidator(
             Storage storage, PhysicalReader physicalReader, Set<FileType> readableFileTypes) {
-        this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
-        this.physicalReader =
-                Objects.requireNonNull(physicalReader, "Physical reader cannot be null.");
-        this.readableFileTypes =
-                Set.copyOf(
-                        Objects.requireNonNull(
-                                readableFileTypes, "Readable file types cannot be null."));
+        this(storage, sameReader(physicalReader, readableFileTypes));
+    }
+
+    private static Map<FileType, PhysicalReader> sameReader(
+            PhysicalReader physicalReader, Set<FileType> readableFileTypes) {
+        Objects.requireNonNull(physicalReader, "Physical reader cannot be null.");
+        Objects.requireNonNull(readableFileTypes, "Readable file types cannot be null.");
+        EnumMap<FileType, PhysicalReader> readers = new EnumMap<>(FileType.class);
+        for (FileType type : readableFileTypes) {
+            readers.put(type, physicalReader);
+        }
+        return readers;
     }
 
     /**
@@ -164,6 +190,7 @@ public final class DatasetValidator {
                     count,
                     vertex.getChunkSize(),
                     index -> absolute(root, vertex.getPropertyGroupChunkUri(group, index)),
+                    group.getFileType(),
                     new Schema(fields),
                     new VertexIndexCheck(vertex.getChunkSize(), report),
                     report);
@@ -232,13 +259,14 @@ public final class DatasetValidator {
             return;
         }
         URI adjacencyUri = absolute(root, edge.getAdjacentListUri(layout));
-        boolean adjacencyReadable =
-                readable(edge.getAdjacentLists().get(layout).getFileType(), adjacencyUri, report);
+        FileType adjacencyType = edge.getAdjacentLists().get(layout).getFileType();
+        boolean adjacencyReadable = readable(adjacencyType, adjacencyUri, report);
         if (adjacencyReadable) {
             validateChunks(
                     edgeCount,
                     edge.getChunkSize(),
                     index -> absolute(root, edge.getAdjacentListChunkUri(layout, part, index)),
+                    adjacencyType,
                     new Schema(
                             List.of(
                                     new Field(
@@ -264,6 +292,7 @@ public final class DatasetValidator {
                                 absolute(
                                         root,
                                         edge.getPropertyGroupChunkUri(group, layout, part, index)),
+                        group.getFileType(),
                         schema,
                         null,
                         report);
@@ -272,8 +301,10 @@ public final class DatasetValidator {
         if (adjacencyReadable) {
             validateOffsets(
                     absolute(root, edge.getOffsetChunkUri(layout, part)),
+                    adjacencyType,
                     layout,
                     Math.min(chunkSize, alignedCount - part * chunkSize),
+                    chunkSize,
                     edgeCount,
                     report);
         }
@@ -281,8 +312,10 @@ public final class DatasetValidator {
 
     private void validateOffsets(
             URI uri,
+            FileType fileType,
             AdjListType layout,
             long partitionVertices,
+            long chunkSize,
             long edgeCount,
             ValidationReport.Collector report) {
         boolean present = exists(uri, report);
@@ -299,16 +332,24 @@ public final class DatasetValidator {
             report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
             return;
         }
-        OffsetCheck check = new OffsetCheck(edgeCount, report);
-        Schema schema =
-                new Schema(
-                        List.of(
-                                new Field(
-                                        OFFSET_COLUMN,
-                                        ColumnType.of(ColumnType.Kind.INT64),
-                                        false)));
-        long rows = scan(uri, schema, check, report);
-        if (rows >= 0 && rows != partitionVertices + 1) {
+        OffsetCheck check = new OffsetCheck(partitionVertices, edgeCount, report);
+        long rows =
+                scan(
+                        uri,
+                        fileType,
+                        offsetSchema(ColumnType.Kind.INT64),
+                        offsetSchema(ColumnType.Kind.INT32),
+                        check,
+                        report);
+        if (rows == chunkSize + 1 && rows > partitionVertices + 1 && check.isPadded()) {
+            report.add(
+                    ValidationIssue.Kind.LEGACY_PADDED_OFFSETS,
+                    uri,
+                    "Offsets are padded to "
+                            + rows
+                            + " rows, writers should store the partition vertex count plus one: "
+                            + (partitionVertices + 1));
+        } else if (rows >= 0 && rows != partitionVertices + 1) {
             report.add(
                     ValidationIssue.Kind.ROW_COUNT_MISMATCH,
                     uri,
@@ -326,6 +367,7 @@ public final class DatasetValidator {
             long totalRows,
             long chunkSize,
             LongFunction<URI> chunkUri,
+            FileType fileType,
             Schema expected,
             RowCheck rowCheck,
             ValidationReport.Collector report) {
@@ -340,7 +382,7 @@ public final class DatasetValidator {
             if (rowCheck != null) {
                 rowCheck.startChunk(chunk);
             }
-            long rows = scan(uri, expected, rowCheck, report);
+            long rows = scan(uri, fileType, expected, rowCheck, report);
             if (rows >= 0 && rows != expectedRows) {
                 report.add(
                         ValidationIssue.Kind.ROW_COUNT_MISMATCH,
@@ -360,15 +402,41 @@ public final class DatasetValidator {
         }
     }
 
+    private static Schema offsetSchema(ColumnType.Kind kind) {
+        return new Schema(List.of(new Field(OFFSET_COLUMN, ColumnType.of(kind), false)));
+    }
+
     private long scan(
-            URI uri, Schema expected, RowCheck rowCheck, ValidationReport.Collector report) {
+            URI uri,
+            FileType fileType,
+            Schema expected,
+            RowCheck rowCheck,
+            ValidationReport.Collector report) {
+        return scan(uri, fileType, expected, null, rowCheck, report);
+    }
+
+    private long scan(
+            URI uri,
+            FileType fileType,
+            Schema expected,
+            Schema legacyOffsets,
+            RowCheck rowCheck,
+            ValidationReport.Collector report) {
         long rows = 0;
-        try (BatchCursor cursor = physicalReader.read(ReadRequest.builder(uri).build()).cursor()) {
+        try (BatchCursor cursor =
+                readers.get(fileType)
+                        .read(ReadRequest.builder(uri).expectedSchema(expected).build())
+                        .cursor()) {
             boolean schemaMatches = true;
             boolean first = true;
             while (cursor.next()) {
                 RecordBatch batch = cursor.batch();
-                if (first && !sameSchema(expected, batch.schema())) {
+                if (first && legacyOffsets != null && sameSchema(legacyOffsets, batch.schema())) {
+                    report.add(
+                            ValidationIssue.Kind.LEGACY_INT32_OFFSETS,
+                            uri,
+                            "Offsets are stored as INT32, writers should use INT64.");
+                } else if (first && !sameSchema(expected, batch.schema())) {
                     schemaMatches = false;
                     report.add(
                             ValidationIssue.Kind.SCHEMA_MISMATCH,
@@ -427,13 +495,13 @@ public final class DatasetValidator {
     }
 
     private boolean readable(FileType fileType, URI location, ValidationReport.Collector report) {
-        if (readableFileTypes.contains(fileType)) {
+        if (readers.containsKey(fileType)) {
             return true;
         }
         report.add(
                 ValidationIssue.Kind.UNSUPPORTED_FILE_TYPE,
                 location,
-                "File type " + fileType + " is not among the readable types " + readableFileTypes);
+                "File type " + fileType + " is not among the readable types " + readers.keySet());
         return false;
     }
 
@@ -623,12 +691,16 @@ public final class DatasetValidator {
     }
 
     private static final class OffsetCheck extends RowCheck {
+        private final long partitionVertices;
         private final long edgeCount;
         private final ValidationReport.Collector report;
         private long rows;
         private long previous;
+        private long end = -1;
 
-        private OffsetCheck(long edgeCount, ValidationReport.Collector report) {
+        private OffsetCheck(
+                long partitionVertices, long edgeCount, ValidationReport.Collector report) {
+            this.partitionVertices = partitionVertices;
             this.edgeCount = edgeCount;
             this.report = report;
         }
@@ -636,14 +708,17 @@ public final class DatasetValidator {
         @Override
         void check(RecordBatch batch, int row, URI uri) {
             Object value = batch.column(0).getObject(row);
-            if (!(value instanceof Long)) {
+            if (!(value instanceof Long) && !(value instanceof Integer)) {
                 report.add(
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
                         uri,
-                        "Offsets must be non-null INT64 values.");
+                        "Offsets must be non-null integers.");
                 return;
             }
-            long offset = (Long) value;
+            long offset = ((Number) value).longValue();
+            if (rows == partitionVertices) {
+                end = offset;
+            }
             if (rows == 0 ? offset != 0 : offset < previous) {
                 report.add(
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
@@ -652,6 +727,10 @@ public final class DatasetValidator {
             }
             previous = offset;
             rows++;
+        }
+
+        private boolean isPadded() {
+            return end == previous;
         }
 
         private void finish(URI uri) {
