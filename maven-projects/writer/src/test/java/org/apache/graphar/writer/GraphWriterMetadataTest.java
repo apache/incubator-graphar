@@ -22,6 +22,7 @@ package org.apache.graphar.writer;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Function;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
@@ -128,35 +130,77 @@ public class GraphWriterMetadataTest {
     public void metadataOfALoadedGraphDescribesTheNewDatasetAndLeavesTheOldOne()
             throws IOException {
         for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
-            Path folderRoot = folder.newFolder().toPath();
-            Path oldRoot = folderRoot.resolve("old");
-            Path newRoot = folderRoot.resolve("new");
-            TestGraphs.writer(
-                            graph(oldRoot.toUri(), "types/person.yml", "types/knows.yml"), oldRoot)
-                    .writeMetadata(GRAPH_YAML);
-            Map<String, String> before = contents(oldRoot);
-            assertEquals(3, before.size());
-            GraphInfo loaded = load(oldRoot.resolve("tiny.graph.yml"));
-
-            new GraphWriter(
-                            loaded,
-                            newRoot.toUri(),
-                            TestGraphs.STORAGE,
-                            new ParquetPhysicalWriter(TestGraphs.STORAGE),
-                            mode)
-                    .writeMetadata(GRAPH_YAML);
-
-            assertEquals(before, contents(oldRoot));
-            assertEquals(
-                    List.of("person.vertex.yml", "person_knows_person.edge.yml", "tiny.graph.yml"),
-                    TestGraphs.files(newRoot));
-            for (String yaml : contents(newRoot).values()) {
-                assertFalse(yaml, yaml.contains("old") || yaml.contains("file:"));
-            }
-            GraphInfo written = load(newRoot.resolve("tiny.graph.yml"));
-            assertEquals(newRoot, Path.of(written.getBaseUri()));
-            assertEquals(loaded.getEdgeInfos().get(0).dump(), written.getEdgeInfos().get(0).dump());
+            assertDescribesTheNewDataset(mode, Path::toUri);
         }
+    }
+
+    @Test
+    public void aGraphLoadedFromAPathWithoutASchemeDescribesTheNewDatasetToo() throws IOException {
+        for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+            assertDescribesTheNewDataset(mode, path -> URI.create(path.toUri().getRawPath()));
+        }
+    }
+
+    private void assertDescribesTheNewDataset(WriteMode mode, Function<Path, URI> location)
+            throws IOException {
+        Path folderRoot = folder.newFolder().toPath();
+        Path oldRoot = folderRoot.resolve("old");
+        Path newRoot = folderRoot.resolve("new");
+        TestGraphs.writer(graph(oldRoot.toUri(), "types/person.yml", "types/knows.yml"), oldRoot)
+                .writeMetadata(GRAPH_YAML);
+        Map<String, String> before = contents(oldRoot);
+        assertEquals(3, before.size());
+        GraphInfo loaded =
+                new LocalFileSystemStringGraphInfoLoader()
+                        .loadGraphInfo(location.apply(oldRoot.resolve("tiny.graph.yml")));
+
+        new GraphWriter(
+                        loaded,
+                        newRoot.toUri(),
+                        TestGraphs.STORAGE,
+                        new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                        mode)
+                .writeMetadata(GRAPH_YAML);
+
+        assertEquals(before, contents(oldRoot));
+        assertEquals(
+                List.of("person.vertex.yml", "person_knows_person.edge.yml", "tiny.graph.yml"),
+                TestGraphs.files(newRoot));
+        for (String yaml : contents(newRoot).values()) {
+            assertFalse(yaml, yaml.contains("old") || yaml.contains("file:"));
+        }
+        GraphInfo written = load(newRoot.resolve("tiny.graph.yml"));
+        assertEquals(newRoot, Path.of(written.getBaseUri()));
+        assertEquals(loaded.getEdgeInfos().get(0).dump(), written.getEdgeInfos().get(0).dump());
+    }
+
+    @Test
+    public void aGraphWithoutAVersionIsWrittenWithoutOne() throws IOException {
+        Path root = folder.getRoot().toPath();
+        GraphInfo versioned = graph(root.toUri(), "person.vertex.yml", "knows.edge.yml");
+        VertexInfo person = versioned.getVertexInfos().get(0);
+        GraphInfo graph =
+                new GraphInfo(
+                        "tiny",
+                        Map.of(
+                                URI.create("person.vertex.yml"),
+                                new VertexInfo(
+                                        "person",
+                                        4,
+                                        person.getPropertyGroups(),
+                                        URI.create("vertex/person/"),
+                                        null)),
+                        Map.of(URI.create("knows.edge.yml"), versioned.getEdgeInfos().get(0)),
+                        root.toUri(),
+                        null);
+        assertTrue(graph.isValidated());
+
+        TestGraphs.writer(graph, root).writeMetadata(GRAPH_YAML);
+
+        assertFalse(contents(root).get("tiny.graph.yml").contains("version"));
+        GraphInfo written = load(root.resolve("tiny.graph.yml"));
+        assertNull(written.getVersion());
+        assertNull(written.getVertexInfos().get(0).getVersion());
     }
 
     @Test

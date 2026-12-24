@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
+import org.apache.graphar.info.VersionInfo;
 import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.io.WriteMode;
 
@@ -61,20 +62,29 @@ final class MetadataFiles {
             add(graphUri.resolve(location), edgeInfo.dump());
             edges.put(location, edgeInfo);
         }
+        VersionInfo version = graphInfo.getVersion();
         GraphInfo written =
                 new GraphInfo(
                         graphInfo.getName(),
                         vertices,
                         edges,
                         DatasetUris.relativeDirectory(graphUri.resolve("."), datasetRoot),
-                        graphInfo.getVersion().toString(),
+                        version == null ? null : version.toString(),
                         graphInfo.getLabels(),
                         graphInfo.getExtraInfo());
         add(graphUri, written.dump(graphUri));
     }
 
+    /**
+     * Keeps a location relative to the graph file. An absolute one, with a scheme or as a file
+     * system path without one, becomes the default file name.
+     */
     private static URI location(URI declared, String defaultName) {
-        if (!declared.isAbsolute()) {
+        boolean relative =
+                !declared.isAbsolute()
+                        && declared.getRawAuthority() == null
+                        && !declared.getRawPath().startsWith("/");
+        if (relative) {
             return declared;
         }
         try {
