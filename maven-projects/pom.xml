@@ -20,7 +20,8 @@
 
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd"
+         child.project.url.inherit.append.path="false">
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache</groupId>
@@ -33,8 +34,15 @@
     <packaging>pom</packaging>
 
     <name>Apache GraphAr Root POM</name>
-    <description>Apache GraphAr(Incubating) is an open source, standard data file format for graph data storage and
+    <description>Apache GraphAr (incubating) is an open source, standard data file format for graph data storage and
         retrieval.
+
+        Apache GraphAr (incubating) is an effort undergoing incubation at the Apache Software Foundation (ASF),
+        sponsored by the Apache Incubator PMC. Incubation is required of all newly accepted projects until a further
+        review indicates that the infrastructure, communications, and decision making process have stabilized in a
+        manner consistent with other successful ASF projects. While incubation status is not necessarily a reflection
+        of the completeness or stability of the code, it does indicate that the project has yet to be fully endorsed
+        by the ASF.
     </description>
     <url>https://graphar.apache.org/</url>
 
@@ -74,7 +82,9 @@
         <system>GitHub</system>
         <url>https://github.com/apache/incubator-graphar/issues</url>
     </issueManagement>
-    <scm>
+    <scm child.scm.connection.inherit.append.path="false"
+         child.scm.developerConnection.inherit.append.path="false"
+         child.scm.url.inherit.append.path="false">
         <connection>scm:git:https://github.com/apache/incubator-graphar.git</connection>
         <developerConnection>scm:git:https://github.com/apache/incubator-graphar.git</developerConnection>
         <tag>HEAD</tag>
