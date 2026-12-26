@@ -78,6 +78,12 @@
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
+            <artifactId>graphar-io-csv</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-storage-local</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
