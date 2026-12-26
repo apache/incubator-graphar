@@ -373,16 +373,23 @@ Result<std::shared_ptr<FileSystem>> FileSystemFromUriOrPath(
     return std::make_shared<FileSystem>(arrow_fs);
   }
 
-  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
-      auto arrow_fs, arrow::fs::FileSystemFromUriOrPath(uri_string));
   auto uri = uri::parse_uri(uri_string);
   if (uri.error != uri::Error::None) {
     return Status::Invalid("Failed to parse URI: ", uri_string);
   }
+  // Arrow only registers the "s3" scheme, so rewrite the Hadoop-style aliases
+  // before handing the URI to Arrow.
+  std::string arrow_uri = uri_string;
+  if (uri.scheme == "s3a" || uri.scheme == "s3n") {
+    arrow_uri = "s3://" + uri_string.substr(uri.scheme.size() + 3);
+  }
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+      auto arrow_fs, arrow::fs::FileSystemFromUriOrPath(arrow_uri));
   if (out_path != nullptr) {
     if (uri.scheme == "file" || uri.scheme == "hdfs" || uri.scheme.empty()) {
       *out_path = uri.path;
-    } else if (uri.scheme == "s3" || uri.scheme == "gs") {
+    } else if (uri.scheme == "s3" || uri.scheme == "s3a" ||
+               uri.scheme == "s3n" || uri.scheme == "gs") {
       // bucket name is the host, path is the path
       *out_path = uri.authority.host + uri.path;
     } else {
