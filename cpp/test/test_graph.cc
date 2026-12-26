@@ -621,4 +621,72 @@ TEST_CASE_METHOD(GlobalFixture, "EdgesCollectionWithInt32Offsets") {
     }
   }
 }
+
+TEST_CASE("IteratorBoolProperty") {
+  const std::string prefix = "/tmp/iterator_bool_property/";
+  std::filesystem::remove_all(prefix);
+  // more than 8 rows make the bit-packed boolean values span several bytes
+  const IdType chunk_size = 5, vertex_num = 10;
+  auto version = InfoVersion::Parse("gar/v1").value();
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", chunk_size, chunk_size, chunk_size, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET)},
+      {CreatePropertyGroup({Property("flag", boolean())}, FileType::PARQUET)},
+      "edge/person_knows_person/", version);
+  auto vertex_info = CreateVertexInfo(
+      "person", chunk_size,
+      {CreatePropertyGroup({Property("id", int64(), true, false)},
+                           FileType::PARQUET),
+       CreatePropertyGroup({Property("flag", boolean())}, FileType::PARQUET)},
+      {}, "vertex/person/", version);
+  auto graph_info = CreateGraphInfo("bool_property", {vertex_info}, {edge_info},
+                                    {}, prefix, version);
+
+  std::vector<bool> vertex_flags, edge_flags;
+  for (IdType id = 0; id < vertex_num; ++id) {
+    vertex_flags.push_back(id % 3 == 0);
+    edge_flags.push_back(id % 2 == 1);
+  }
+
+  auto vertex_builder =
+      builder::VerticesBuilder::Make(vertex_info, prefix).value();
+  for (IdType id = 0; id < vertex_num; ++id) {
+    builder::Vertex vertex;
+    vertex.AddProperty("id", static_cast<int64_t>(id));
+    bool flag = vertex_flags[id];
+    vertex.AddProperty("flag", flag);
+    REQUIRE(vertex_builder->AddVertex(vertex).ok());
+  }
+  REQUIRE(vertex_builder->Dump().ok());
+
+  auto edge_builder =
+      builder::EdgesBuilder::Make(edge_info, prefix,
+                                  AdjListType::ordered_by_source, vertex_num)
+          .value();
+  for (IdType id = 0; id < vertex_num; ++id) {
+    builder::Edge edge(id, (id + 3) % vertex_num);
+    bool flag = edge_flags[id];
+    edge.AddProperty("flag", flag);
+    REQUIRE(edge_builder->AddEdge(edge).ok());
+  }
+  REQUIRE(edge_builder->Dump().ok());
+
+  auto vertices = VerticesCollection::Make(graph_info, "person").value();
+  REQUIRE(vertices->size() == vertex_num);
+  IdType id = 0;
+  for (auto it = vertices->begin(); it != vertices->end(); ++it, ++id) {
+    REQUIRE(it.id() == id);
+    REQUIRE(it.property<bool>("flag").value() == vertex_flags[id]);
+  }
+
+  auto edges = EdgesCollection::Make(graph_info, "person", "knows", "person",
+                                     AdjListType::ordered_by_source)
+                   .value();
+  REQUIRE(edges->size() == vertex_num);
+  id = 0;
+  for (auto it = edges->begin(); it != edges->end(); ++it, ++id) {
+    REQUIRE(it.source() == id);
+    REQUIRE(it.property<bool>("flag").value() == edge_flags[id]);
+  }
+}
 }  // namespace graphar
