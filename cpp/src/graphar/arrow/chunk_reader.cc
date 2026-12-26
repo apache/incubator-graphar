@@ -600,6 +600,13 @@ Status AdjListArrowChunkReader::seek_src(IdType id) {
     chunk_table_.reset();
   }
 
+  if (chunk_num_ == 0) {
+    // the vertex chunk has no edges, there is no chunk file to seek in
+    chunk_index_ = 0;
+    seek_offset_ = 0;
+    return Status::OK();
+  }
+
   if (adj_list_type_ == AdjListType::unordered_by_source) {
     return seek(0);  // start from first chunk
   } else {
@@ -631,6 +638,13 @@ Status AdjListArrowChunkReader::seek_dst(IdType id) {
     vertex_chunk_index_ = new_vertex_chunk_index;
     GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
     chunk_table_.reset();
+  }
+
+  if (chunk_num_ == 0) {
+    // the vertex chunk has no edges, there is no chunk file to seek in
+    chunk_index_ = 0;
+    seek_offset_ = 0;
+    return Status::OK();
   }
 
   if (adj_list_type_ == AdjListType::unordered_by_dest) {
@@ -721,6 +735,13 @@ Status AdjListArrowChunkReader::seek_chunk_index(IdType vertex_chunk_index,
 
 Result<IdType> AdjListArrowChunkReader::GetRowNumOfChunk() {
   if (chunk_table_ == nullptr) {
+    // check if the edge num of the current vertex chunk is 0
+    GAR_ASSIGN_OR_RAISE(auto edge_num,
+                        util::GetEdgeNum(prefix_, edge_info_, adj_list_type_,
+                                         vertex_chunk_index_));
+    if (edge_num == 0) {
+      return 0;
+    }
     GAR_ASSIGN_OR_RAISE(auto chunk_file_path,
                         edge_info_->GetAdjListFilePath(
                             vertex_chunk_index_, chunk_index_, adj_list_type_));
@@ -991,6 +1012,13 @@ Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
     chunk_table_.reset();
   }
 
+  if (chunk_num_ == 0) {
+    // the vertex chunk has no edges, there is no chunk file to seek in
+    chunk_index_ = 0;
+    seek_offset_ = 0;
+    return Status::OK();
+  }
+
   if (adj_list_type_ == AdjListType::unordered_by_source) {
     return seek(0);  // start from first chunk
   } else {
@@ -1021,6 +1049,13 @@ Status AdjListPropertyArrowChunkReader::seek_dst(IdType id) {
     vertex_chunk_index_ = new_vertex_chunk_index;
     GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
     chunk_table_.reset();
+  }
+
+  if (chunk_num_ == 0) {
+    // the vertex chunk has no edges, there is no chunk file to seek in
+    chunk_index_ = 0;
+    seek_offset_ = 0;
+    return Status::OK();
   }
 
   if (adj_list_type_ == AdjListType::unordered_by_dest) {

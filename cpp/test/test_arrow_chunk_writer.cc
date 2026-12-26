@@ -46,6 +46,7 @@
 #include "parquet/arrow/writer.h"
 
 #include "./util.h"
+#include "graphar/api/arrow_reader.h"
 #include "graphar/api/arrow_writer.h"
 #include "graphar/api/high_level_writer.h"
 
@@ -554,6 +555,89 @@ TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriter") {
 #endif
   }
 }
+TEST_CASE_METHOD(GlobalFixture, "TestEdgeChunkWriterEmptyVertexChunk") {
+  // vertex chunk 0 has edges, vertex chunk 1 has none
+  std::string edge_meta_file =
+      test_data_dir + "/ldbc_sample/parquet/" + "person_knows_person.edge.yml";
+  auto edge_meta = Yaml::LoadFile(edge_meta_file).value();
+  auto edge_info = EdgeInfo::Load(edge_meta).value();
+  std::string prefix = "/tmp/empty_vertex_chunk/";
+  IdType vertex_chunk_size = edge_info->GetSrcChunkSize();
+  IdType vertex_num = 2 * vertex_chunk_size;
+
+  auto schema = arrow::schema(
+      {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+       arrow::field(GeneralParams::kDstIndexCol, arrow::int64())});
+  arrow::Int64Builder src_builder, dst_builder;
+  REQUIRE(src_builder.AppendValues({3, 1, 1, 7}).ok());
+  REQUIRE(dst_builder.AppendValues({150, 2, 120, 0}).ok());
+  auto table = arrow::Table::Make(schema, {src_builder.Finish().ValueOrDie(),
+                                           dst_builder.Finish().ValueOrDie()});
+  // a table without any chunks, as produced for an empty input
+  auto empty_table =
+      arrow::Table::Make(schema, {std::make_shared<arrow::ChunkedArray>(
+                                      arrow::ArrayVector{}, arrow::int64()),
+                                  std::make_shared<arrow::ChunkedArray>(
+                                      arrow::ArrayVector{}, arrow::int64())});
+  REQUIRE(empty_table->column(0)->num_chunks() == 0);
+
+  for (auto adj_list_type :
+       {AdjListType::ordered_by_source, AdjListType::unordered_by_source}) {
+    INFO("adj list type: " << AdjListTypeToString(adj_list_type));
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, adj_list_type).value();
+    REQUIRE(writer->SortAndWriteAdjListTable(table, 0, 0).ok());
+    REQUIRE(writer->WriteEdgesNum(0, table->num_rows()).ok());
+    REQUIRE(writer->SortAndWriteAdjListTable(empty_table, 1, 0).ok());
+    REQUIRE(writer->WriteEdgesNum(1, 0).ok());
+    REQUIRE(writer->WriteVerticesNum(vertex_num).ok());
+
+    if (adj_list_type == AdjListType::ordered_by_source) {
+      // the offset chunk of the empty vertex chunk is all zero
+      auto offset_reader =
+          AdjListOffsetArrowChunkReader::Make(edge_info, adj_list_type, prefix)
+              .value();
+      REQUIRE(offset_reader->seek(vertex_chunk_size).ok());
+      auto offsets = std::static_pointer_cast<arrow::Int64Array>(
+          offset_reader->GetChunk().value());
+      REQUIRE(offsets->length() == vertex_chunk_size + 1);
+      for (int64_t i = 0; i < offsets->length(); ++i) {
+        REQUIRE(offsets->Value(i) == 0);
+      }
+    }
+
+    auto reader =
+        AdjListArrowChunkReader::Make(edge_info, adj_list_type, prefix).value();
+    // seek into the empty vertex chunk: no file access, 0 rows
+    REQUIRE(reader->seek_src(vertex_chunk_size + 50).ok());
+    REQUIRE(reader->GetRowNumOfChunk().value() == 0);
+    REQUIRE(reader->GetChunk().value() == nullptr);
+    // seek back into the non-empty vertex chunk
+    REQUIRE(reader->seek_src(1).ok());
+    REQUIRE(reader->GetRowNumOfChunk().value() == table->num_rows());
+    auto chunk = reader->GetChunk().value();
+    REQUIRE(chunk != nullptr);
+    if (adj_list_type == AdjListType::ordered_by_source) {
+      // edges of vertex 1 start at offset 0 after sorting
+      REQUIRE(chunk->num_rows() == table->num_rows());
+    }
+    // the empty vertex chunk is the last one
+    REQUIRE(reader->next_chunk().IsIndexError());
+    // a fresh reader can also start at the empty vertex chunk
+    auto reader2 =
+        AdjListArrowChunkReader::Make(edge_info, adj_list_type, prefix).value();
+    REQUIRE(reader2->seek_chunk_index(1).ok());
+    REQUIRE(reader2->GetRowNumOfChunk().value() == 0);
+
+    auto property_reader =
+        AdjListPropertyArrowChunkReader::Make(
+            edge_info, edge_info->GetPropertyGroups()[0], adj_list_type, prefix)
+            .value();
+    REQUIRE(property_reader->seek_src(vertex_chunk_size + 50).ok());
+    REQUIRE(property_reader->GetChunk().value() == nullptr);
+  }
+}
+
 TEST_CASE("TestSortedEdgeOrderIsDeterministic") {
   const std::string prefix = "/tmp/sorted_edge_order/";
   std::filesystem::remove_all(prefix);
