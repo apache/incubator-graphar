@@ -20,6 +20,7 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 #include <system_error>  // NOLINT(build/c++11)
 #include <unordered_set>
 #include <utility>
@@ -1139,8 +1140,31 @@ bool IsGraphUri(const std::string& path) {
   return path.find("://") != std::string::npos || path.rfind("file:/", 0) == 0;
 }
 
+// Check before resolving local paths so a missing slash cannot turn an S3
+// URI into a local filename. An explicit "./" still selects a local path.
+Status ValidateS3Uri(std::string_view path) {
+  const auto colon = path.find(':');
+  if (colon == std::string_view::npos) {
+    return Status::OK();
+  }
+  const auto scheme = path.substr(0, colon);
+  if (scheme != "s3" && scheme != "s3a" && scheme != "s3n") {
+    return Status::OK();
+  }
+  if (path.substr(colon, 3) != "://") {
+    return Status::Invalid(
+        "Invalid S3 URI: expected '://' after the scheme name");
+  }
+  path.remove_prefix(colon + 3);
+  if (path.empty() || path.find_first_of("/?#") == 0) {
+    return Status::Invalid("Invalid S3 URI: missing bucket name");
+  }
+  return Status::OK();
+}
+
 // Arrow needs an absolute local path before it can open the graph metadata.
 Result<std::string> AbsoluteGraphLocation(const std::string& location) {
+  GAR_RETURN_NOT_OK(ValidateS3Uri(location));
   if (IsGraphUri(location) || std::filesystem::path(location).is_absolute()) {
     return location;
   }
@@ -1209,6 +1233,7 @@ static Result<std::shared_ptr<GraphInfo>> ConstructGraphInfo(
   }
   if (!graph_meta->operator[]("prefix").IsNone()) {
     prefix = graph_meta->operator[]("prefix").As<std::string>();
+    GAR_RETURN_NOT_OK(ValidateS3Uri(prefix));
   }
   std::shared_ptr<const InfoVersion> version = nullptr;
   if (!graph_meta->operator[]("version").IsNone()) {

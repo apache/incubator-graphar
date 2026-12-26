@@ -631,6 +631,8 @@ TEST_CASE("Resolve graph data prefix") {
   };
   check("./", directory + "/");
   check("data", directory + "/data/");
+  check("s3a/some/bucket", directory + "/s3a/some/bucket/");
+  check("./s3a:some/bucket", directory + "/s3a:some/bucket/");
   check("./data/", directory + "/data/");
   check("../data/", root + "/graph/data/");
   check("/other/data", "/other/data/");
@@ -643,6 +645,30 @@ TEST_CASE("Resolve graph data prefix") {
       GraphInfo::Load(yaml + "prefix: ../data", "file://" + root + "/graph/");
   REQUIRE(graph.status().ok());
   REQUIRE(graph.value()->GetPrefix() == "file://" + root + "/data/");
+}
+
+TEST_CASE("Reject malformed S3 graph locations and data prefixes") {
+  const std::string yaml = "name: sample\n";
+  auto check = [&](const std::string& path, const std::string& expected) {
+    CAPTURE(path);
+    auto location = GraphInfo::Load(path);
+    REQUIRE(location.status().IsInvalid());
+    REQUIRE(location.status().message() == expected);
+
+    auto graph = GraphInfo::Load(yaml + "prefix: " + path + "\n", ".");
+    REQUIRE(graph.status().IsInvalid());
+    REQUIRE(graph.status().message() == expected);
+  };
+
+  const std::string separator =
+      "Invalid S3 URI: expected '://' after the scheme name";
+  const std::string bucket = "Invalid S3 URI: missing bucket name";
+  check("s3a:some/bucket", separator);
+  check("s3:/some/bucket", separator);
+  check("s3a:///some/bucket", bucket);
+  check("s3:///some/bucket", bucket);
+  check("s3://", bucket);
+  check("s3n://?region=us-east-1", bucket);
 }
 
 TEST_CASE_METHOD(GlobalFixture, "Load graph from a relative YAML path") {
