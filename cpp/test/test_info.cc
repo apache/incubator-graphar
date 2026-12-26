@@ -32,6 +32,46 @@
 
 namespace graphar {
 
+TEST_CASE("Info YAML accepts empty strings and indentless sequences") {
+  auto result = VertexInfo::Load(R"(type: person
+chunk_size: 100
+prefix: ''
+property_groups:
+- properties:
+  - name: id
+    data_type: int64
+    is_primary: true
+  - name: email
+    data_type: string
+    is_primary: false
+  file_type: parquet
+- properties:
+  - name: age
+    data_type: int32
+    is_primary: false
+  file_type: csv
+version: gar/v1
+)");
+  REQUIRE(!result.has_error());
+  auto vertex = result.value();
+  REQUIRE(vertex->GetPrefix() == "person/");
+  const auto& groups = vertex->GetPropertyGroups();
+  REQUIRE(groups.size() == 2);
+  REQUIRE(groups[0]->HasProperty("id"));
+  REQUIRE(groups[0]->HasProperty("email"));
+  REQUIRE(groups[0]->GetFileType() == FileType::PARQUET);
+  REQUIRE(groups[1]->HasProperty("age"));
+  REQUIRE(groups[1]->GetFileType() == FileType::CSV);
+  REQUIRE(vertex->version() != nullptr);
+  REQUIRE(vertex->version()->ToString() == "gar/v1");
+
+  REQUIRE(!VertexInfo::Load("type: person\nchunk_size: 100\nprefix: \"\"")
+               .has_error());
+  REQUIRE(VertexInfo::Load("prefix: 'unterminated").has_error());
+  REQUIRE(VertexInfo::Load("- item\nkey: value").has_error());
+  REQUIRE(VertexInfo::Load("key:\n  - item\n  other: value").has_error());
+}
+
 TEST_CASE_METHOD(GlobalFixture, "InfoVersion") {
   InfoVersion info_version(1);
   REQUIRE(info_version.version() == 1);
