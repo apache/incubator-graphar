@@ -22,6 +22,7 @@ import "errors"
 // Sentinel errors returned by the parsers in this package. Wrap with %w when
 // adding context so callers can keep using errors.Is.
 var (
+	ErrInvalidDataType    = errors.New("graphar/types: invalid data type")
 	ErrInvalidFileType    = errors.New("graphar/types: invalid file type")
 	ErrInvalidAdjListType = errors.New("graphar/types: invalid adj list type")
 	ErrInvalidCardinality = errors.New("graphar/types: invalid cardinality")
