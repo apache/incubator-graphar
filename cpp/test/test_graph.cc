@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -578,6 +579,156 @@ TEST_CASE("EdgeIteratorFullLastChunk") {
             it.source() * 10 + it.destination());
   }
   REQUIRE(actual == expected);
+}
+
+TEST_CASE("OrderedEdgesCollectionChunkBoundary") {
+  const std::string prefix = "/tmp/ordered_edges_collection_chunk_boundary/";
+  std::filesystem::remove_all(prefix);
+  // chunk size of 2 makes the range of vertex 0 end exactly at the chunk
+  // boundary, and the ranges of vertex 2 and 5 span two chunks
+  const IdType chunk_size = 2, vertex_chunk_size = 2, vertex_num = 6;
+  auto version = InfoVersion::Parse("gar/v1").value();
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", chunk_size, vertex_chunk_size,
+      vertex_chunk_size, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET),
+       CreateAdjacentList(AdjListType::ordered_by_dest, FileType::PARQUET)},
+      {CreatePropertyGroup({Property("weight", int64())}, FileType::PARQUET)},
+      "edge/person_knows_person/", version);
+  auto vertex_info = CreateVertexInfo(
+      "person", vertex_chunk_size,
+      {CreatePropertyGroup({Property("id", int64(), true, false)},
+                           FileType::PARQUET)},
+      {}, "vertex/person/", version);
+  auto graph_info = CreateGraphInfo("chunk_boundary", {vertex_info},
+                                    {edge_info}, {}, prefix, version);
+
+  // the ordered_by_source layout: vertex 0 owns the chunk 0, vertex 2 owns the
+  // chunks 1 and 2, vertex 5 owns the chunks 3 and 4
+  const std::vector<std::pair<IdType, IdType>> expected = {
+      {0, 1}, {0, 2}, {2, 0}, {2, 1}, {2, 3}, {5, 0}, {5, 1}, {5, 2}, {5, 3}};
+  // the reversed edges make the ordered_by_dest layout the same
+  std::vector<std::pair<IdType, IdType>> reversed;
+  for (const auto& [source, destination] : expected) {
+    reversed.emplace_back(destination, source);
+  }
+
+  auto src_builder =
+      builder::EdgesBuilder::Make(edge_info, prefix,
+                                  AdjListType::ordered_by_source, vertex_num)
+          .value();
+  auto dst_builder =
+      builder::EdgesBuilder::Make(edge_info, prefix,
+                                  AdjListType::ordered_by_dest, vertex_num)
+          .value();
+  for (const auto& [source, destination] : expected) {
+    builder::Edge edge(source, destination);
+    edge.AddProperty("weight", static_cast<int64_t>(source * 10 + destination));
+    REQUIRE(src_builder->AddEdge(edge).ok());
+  }
+  for (const auto& [source, destination] : reversed) {
+    builder::Edge edge(source, destination);
+    edge.AddProperty("weight", static_cast<int64_t>(source * 10 + destination));
+    REQUIRE(dst_builder->AddEdge(edge).ok());
+  }
+  REQUIRE(src_builder->Dump().ok());
+  REQUIRE(dst_builder->Dump().ok());
+
+  auto check = [&](const std::shared_ptr<EdgesCollection>& edges, bool by_src,
+                   IdType id, IdType steps, bool found_expected,
+                   std::optional<IdType> expected_chunk,
+                   std::optional<IdType> expected_offset) {
+    // walk `steps` edges from the begin to get the `from` iterator
+    auto from = edges->begin();
+    for (IdType i = 0; i < steps; ++i) {
+      ++from;
+    }
+    const IdType from_chunk = from.global_chunk_index();
+    const IdType from_offset = from.cur_offset();
+
+    auto it = from;
+    bool found = by_src ? it.first_src(from, id) : it.first_dst(from, id);
+    auto located =
+        by_src ? edges->find_src(id, from) : edges->find_dst(id, from);
+    REQUIRE(found == found_expected);
+    REQUIRE((located != edges->end()) == found_expected);
+    if (found_expected) {
+      REQUIRE(it.global_chunk_index() == expected_chunk.value());
+      REQUIRE(it.cur_offset() == expected_offset.value());
+      REQUIRE(located.global_chunk_index() == expected_chunk.value());
+      REQUIRE(located.cur_offset() == expected_offset.value());
+      auto edge = *located;
+      auto vertex_id = by_src ? edge.source() : edge.destination();
+      REQUIRE(vertex_id == id);
+    } else {
+      // the failed search must not move the iterator, especially not fall back
+      // before `from` at the chunk boundary
+      REQUIRE(it.global_chunk_index() == from_chunk);
+      REQUIRE(it.cur_offset() == from_offset);
+    }
+  };
+
+  SECTION("ordered_by_source") {
+    auto edges = EdgesCollection::Make(graph_info, "person", "knows", "person",
+                                       AdjListType::ordered_by_source)
+                     .value();
+    REQUIRE(edges->size() == expected.size());
+    // the range of vertex 0 ends at the chunk boundary
+    check(edges, true, 0, 0, true, 0, 0);
+    check(edges, true, 0, 1, true, 0, 1);
+    // `from` is in the next vertex chunk, the search must fail without
+    // falling back to the chunk 0
+    check(edges, true, 0, 2, false, std::nullopt, std::nullopt);
+    check(edges, true, 0, 5, false, std::nullopt, std::nullopt);
+    // the range of vertex 2 spans the chunks 1 and 2, the offset is relative
+    // to the vertex chunk so it is not reset when crossing the chunks
+    check(edges, true, 2, 0, true, 1, 0);
+    check(edges, true, 2, 2, true, 1, 0);
+    check(edges, true, 2, 3, true, 1, 1);
+    check(edges, true, 2, 4, true, 2, 2);
+    check(edges, true, 2, 5, false, std::nullopt, std::nullopt);
+    // the range of vertex 5 ends at the chunk boundary
+    check(edges, true, 5, 5, true, 3, 0);
+    check(edges, true, 5, 7, true, 4, 2);
+    check(edges, true, 5, 8, true, 4, 3);
+    check(edges, true, 5, 9, false, std::nullopt, std::nullopt);
+    // vertices without edges or out of range
+    check(edges, true, 1, 0, false, std::nullopt, std::nullopt);
+    check(edges, true, 4, 0, false, std::nullopt, std::nullopt);
+    check(edges, true, 6, 0, false, std::nullopt, std::nullopt);
+
+    // only the vertex chunk 1 is valid in the collection
+    auto partial =
+        EdgesCollection::Make(graph_info, "person", "knows", "person",
+                              AdjListType::ordered_by_source, 1, 2)
+            .value();
+    check(partial, true, 0, 0, false, std::nullopt, std::nullopt);
+    check(partial, true, 2, 0, true, 1, 0);
+    check(partial, true, 2, 2, true, 2, 2);
+    check(partial, true, 5, 0, false, std::nullopt, std::nullopt);
+  }
+
+  SECTION("ordered_by_dest") {
+    auto edges = EdgesCollection::Make(graph_info, "person", "knows", "person",
+                                       AdjListType::ordered_by_dest)
+                     .value();
+    REQUIRE(edges->size() == reversed.size());
+    check(edges, false, 0, 0, true, 0, 0);
+    check(edges, false, 0, 2, false, std::nullopt, std::nullopt);
+    check(edges, false, 2, 0, true, 1, 0);
+    check(edges, false, 2, 4, true, 2, 2);
+    check(edges, false, 5, 5, true, 3, 0);
+    check(edges, false, 5, 7, true, 4, 2);
+    check(edges, false, 5, 9, false, std::nullopt, std::nullopt);
+
+    auto partial =
+        EdgesCollection::Make(graph_info, "person", "knows", "person",
+                              AdjListType::ordered_by_dest, 1, 2)
+            .value();
+    check(partial, false, 0, 0, false, std::nullopt, std::nullopt);
+    check(partial, false, 2, 0, true, 1, 0);
+    check(partial, false, 5, 0, false, std::nullopt, std::nullopt);
+  }
 }
 
 TEST_CASE_METHOD(GlobalFixture, "EdgesCollectionWithInt32Offsets") {

@@ -805,6 +805,52 @@ class EdgeIter {
   }
 
  private:
+  /**
+   * Read the offset range of the ordered edges of the vertex with the specific
+   * id, then locate the first position of it which is not before `from`.
+   *
+   * @param id The vertex id.
+   * @param from The input iterator.
+   * @param position The output position as <global chunk index, offset in the
+   * chunk>.
+   * @return If such position is found or not.
+   */
+  bool seek_ordered_offset_of_vertex(IdType id, const EdgeIter& from,
+                                     std::pair<IdType, IdType>* position);
+
+  /**
+   * Locate the first position of the ordered edge range [begin_offset,
+   * end_offset) of a vertex, which is not before `from` and lies in the valid
+   * chunk range [chunk_begin, chunk_end) of the collection.
+   *
+   * The last valid chunk is calculated by (end_offset - 1) / chunk_size, and
+   * the local offsets are compared only when `from` is in the vertex chunk of
+   * the vertex, so the result never falls back before `from` or crosses the
+   * boundary of vertex chunks.
+   *
+   * @param vertex_chunk_index The index of the vertex chunk of the vertex.
+   * @param begin_offset The begin offset of the vertex's edges in the vertex
+   * chunk.
+   * @param end_offset The end offset (not included) of the vertex's edges in
+   * the vertex chunk.
+   * @param chunk_size The edge chunk size.
+   * @param index_converter The converter for transforming the edge chunk
+   * indices.
+   * @param chunk_begin The index of the first chunk of the collection.
+   * @param chunk_end The index after the last chunk of the collection.
+   * @param from The input iterator.
+   * @param position The output position as <global chunk index, offset in the
+   * chunk>.
+   * @return If such position is found or not.
+   */
+  static bool locate_ordered_range(IdType vertex_chunk_index,
+                                   IdType begin_offset, IdType end_offset,
+                                   IdType chunk_size,
+                                   util::IndexConverter* index_converter,
+                                   IdType chunk_begin, IdType chunk_end,
+                                   const EdgeIter& from,
+                                   std::pair<IdType, IdType>* position);
+
   // Refresh the readers to point to the current position.
   void refresh() {
     adj_list_reader_.seek_chunk_index(vertex_chunk_index_);
@@ -996,38 +1042,17 @@ class OBSEdgeCollection : public EdgesCollection {
     if (!result.status().ok()) {
       return this->end();
     }
-    auto begin_offset = result.value().first;
-    auto end_offset = result.value().second;
-    if (begin_offset >= end_offset) {
+    std::pair<IdType, IdType> position;
+    if (!EdgeIter::locate_ordered_range(
+            id / edge_info_->GetSrcChunkSize(), result.value().first,
+            result.value().second, edge_info_->GetChunkSize(),
+            index_converter_.get(), chunk_begin_, chunk_end_, from,
+            &position)) {
       return this->end();
     }
-    auto begin_global_chunk_index =
-        index_converter_->IndexPairToGlobalChunkIndex(
-            id / edge_info_->GetSrcChunkSize(),
-            begin_offset / edge_info_->GetChunkSize());
-    auto end_global_chunk_index = index_converter_->IndexPairToGlobalChunkIndex(
-        id / edge_info_->GetSrcChunkSize(),
-        end_offset / edge_info_->GetChunkSize());
-    if (begin_global_chunk_index > from.global_chunk_index_) {
-      return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                      begin_global_chunk_index, begin_offset, chunk_begin_,
-                      chunk_end_, index_converter_);
-    } else if (end_global_chunk_index < from.global_chunk_index_) {
-      return this->end();
-    } else {
-      if (begin_offset > from.cur_offset_) {
-        return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                        begin_global_chunk_index, begin_offset, chunk_begin_,
-                        chunk_end_, index_converter_);
-      } else if (end_offset <= from.cur_offset_) {
-        return this->end();
-      } else {
-        return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                        from.global_chunk_index_, from.cur_offset_,
-                        chunk_begin_, chunk_end_, index_converter_);
-      }
-    }
-    return this->end();
+    return EdgeIter(edge_info_, prefix_, adj_list_type_, position.first,
+                    position.second, chunk_begin_, chunk_end_,
+                    index_converter_);
   }
 
   /**
@@ -1109,38 +1134,17 @@ class OBDEdgesCollection : public EdgesCollection {
     if (!result.status().ok()) {
       return this->end();
     }
-    auto begin_offset = result.value().first;
-    auto end_offset = result.value().second;
-    if (begin_offset >= end_offset) {
+    std::pair<IdType, IdType> position;
+    if (!EdgeIter::locate_ordered_range(
+            id / edge_info_->GetDstChunkSize(), result.value().first,
+            result.value().second, edge_info_->GetChunkSize(),
+            index_converter_.get(), chunk_begin_, chunk_end_, from,
+            &position)) {
       return this->end();
     }
-    auto begin_global_chunk_index =
-        index_converter_->IndexPairToGlobalChunkIndex(
-            id / edge_info_->GetDstChunkSize(),
-            begin_offset / edge_info_->GetChunkSize());
-    auto end_global_chunk_index = index_converter_->IndexPairToGlobalChunkIndex(
-        id / edge_info_->GetDstChunkSize(),
-        end_offset / edge_info_->GetChunkSize());
-    if (begin_global_chunk_index > from.global_chunk_index_) {
-      return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                      begin_global_chunk_index, begin_offset, chunk_begin_,
-                      chunk_end_, index_converter_);
-    } else if (end_global_chunk_index < from.global_chunk_index_) {
-      return this->end();
-    } else {
-      if (begin_offset >= from.cur_offset_) {
-        return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                        begin_global_chunk_index, begin_offset, chunk_begin_,
-                        chunk_end_, index_converter_);
-      } else if (end_offset <= from.cur_offset_) {
-        return this->end();
-      } else {
-        return EdgeIter(edge_info_, prefix_, adj_list_type_,
-                        from.global_chunk_index_, from.cur_offset_,
-                        chunk_begin_, chunk_end_, index_converter_);
-      }
-    }
-    return this->end();
+    return EdgeIter(edge_info_, prefix_, adj_list_type_, position.first,
+                    position.second, chunk_begin_, chunk_end_,
+                    index_converter_);
   }
 };
 
