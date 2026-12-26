@@ -166,6 +166,10 @@ std::string ValueGetter<std::string>::Value(const void* data, int64_t offset) {
       reinterpret_cast<const arrow::LargeStringArray*>(data)->GetView(offset));
 }
 
+bool ValueGetter<bool>::Value(const void* data, int64_t offset) {
+  return reinterpret_cast<const arrow::BooleanArray*>(data)->Value(offset);
+}
+
 std::string PathToDirectory(const std::string& path) {
   std::string location = path;
   std::string query;
