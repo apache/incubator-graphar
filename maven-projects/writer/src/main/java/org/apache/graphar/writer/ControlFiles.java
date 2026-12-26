@@ -26,7 +26,10 @@ import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.storage.PositionOutput;
 import org.apache.graphar.storage.Storage;
 
-/** Writes GraphAr control files encoded by {@link ControlFileCodec}. */
+/**
+ * Writes the small GraphAr files that are not data chunks: control files encoded by {@link
+ * ControlFileCodec} and metadata.
+ */
 final class ControlFiles {
     private final Storage storage;
     private final URI datasetRoot;
@@ -47,7 +50,10 @@ final class ControlFiles {
     }
 
     void writeLong(URI uri, long value) throws IOException {
-        byte[] bytes = ControlFileCodec.encode(value);
+        write(uri, ControlFileCodec.encode(value));
+    }
+
+    void write(URI uri, byte[] bytes) throws IOException {
         try (PositionOutput output = open(resolve(uri))) {
             output.write(bytes);
         }
