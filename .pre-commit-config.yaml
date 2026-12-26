@@ -94,9 +94,9 @@ repos:
 
       - id: spotless-java-sdk
         name: Spotless java-sdk
-        entry: bash -c 'cd maven-projects && mvn -pl core,io-api,io-parquet,io-csv,reader,storage-api,storage-local,storage-s3,validator,writer spotless:apply'
+        entry: bash -c 'cd maven-projects && mvn -pl core,io-api,io-parquet,io-csv,io-json,reader,storage-api,storage-local,storage-s3,validator,writer spotless:apply'
         language: system
-        files: ^maven-projects/(core|io-api|io-parquet|io-csv|reader|storage-api|storage-local|storage-s3|validator|writer)/
+        files: ^maven-projects/(core|io-api|io-parquet|io-csv|io-json|reader|storage-api|storage-local|storage-s3|validator|writer)/
         pass_filenames: false
         require_serial: true
 
