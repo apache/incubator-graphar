@@ -562,6 +562,41 @@ Status EdgeChunkWriter::validate(
   return Status::OK();
 }
 
+// Check that the vertex ids on the partitioned side are within the vertex
+// count.
+Status EdgeChunkWriter::validateVertexIds(
+    const std::shared_ptr<arrow::Table>& input_table,
+    ValidateLevel validate_level) const {
+  // use the writer's validate level
+  if (validate_level == ValidateLevel::default_validate) {
+    validate_level = validate_level_;
+  }
+  if (validate_level != ValidateLevel::strong_validate) {
+    return Status::OK();
+  }
+  const std::string column_name = getSortColumnName(adj_list_type_);
+  auto column = input_table->GetColumnByName(column_name);
+  // a missing or mistyped column is reported by the schema checks
+  if (column == nullptr || column->type()->id() != arrow::Type::INT64) {
+    return Status::OK();
+  }
+  for (const auto& chunk : column->chunks()) {
+    auto ids = std::static_pointer_cast<arrow::Int64Array>(chunk);
+    for (int64_t i = 0; i < ids->length(); ++i) {
+      if (ids->IsNull(i)) {
+        return Status::IndexError("Null vertex id in column ", column_name,
+                                  ".");
+      }
+      const IdType id = ids->Value(i);
+      if (vertices_num_ >= 0 && (id < 0 || id >= vertices_num_)) {
+        return Status::IndexError("Vertex id ", id, " in column ", column_name,
+                                  " is out of range [0, ", vertices_num_, ").");
+      }
+    }
+  }
+  return Status::OK();
+}
+
 // Check if the operation of writing a table as an adj list chunk is allowed.
 Status EdgeChunkWriter::validate(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
@@ -707,6 +742,14 @@ Status EdgeChunkWriter::WriteOffsetChunk(
 Status EdgeChunkWriter::WriteAdjListChunk(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType chunk_index, ValidateLevel validate_level) const {
+  GAR_RETURN_NOT_OK(validateVertexIds(input_table, validate_level));
+  return writeAdjListChunk(input_table, vertex_chunk_index, chunk_index,
+                           validate_level);
+}
+
+Status EdgeChunkWriter::writeAdjListChunk(
+    const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
+    IdType chunk_index, ValidateLevel validate_level) const {
   GAR_RETURN_NOT_OK(
       validate(input_table, vertex_chunk_index, chunk_index, validate_level));
   auto file_type = edge_info_->GetAdjacentList(adj_list_type_)->GetFileType();
@@ -790,12 +833,21 @@ Status EdgeChunkWriter::WriteChunk(
 Status EdgeChunkWriter::WriteAdjListTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  // check the whole table before the first chunk is written
+  GAR_RETURN_NOT_OK(validateVertexIds(input_table, validate_level));
+  return writeAdjListTable(input_table, vertex_chunk_index, start_chunk_index,
+                           validate_level);
+}
+
+Status EdgeChunkWriter::writeAdjListTable(
+    const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
+    IdType start_chunk_index, ValidateLevel validate_level) const {
   int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
        offset += chunk_size_, chunk_index++) {
     auto in_chunk = input_table->Slice(offset, chunk_size_);
-    GAR_RETURN_NOT_OK(WriteAdjListChunk(in_chunk, vertex_chunk_index,
+    GAR_RETURN_NOT_OK(writeAdjListChunk(in_chunk, vertex_chunk_index,
                                         chunk_index, validate_level));
   }
   return Status::OK();
@@ -835,13 +887,24 @@ Status EdgeChunkWriter::WritePropertyTable(
 Status EdgeChunkWriter::WriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  // check the whole table before the first chunk is written
+  GAR_RETURN_NOT_OK(validateVertexIds(input_table, validate_level));
+  return writeTable(input_table, vertex_chunk_index, start_chunk_index,
+                    validate_level);
+}
+
+Status EdgeChunkWriter::writeTable(
+    const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
+    IdType start_chunk_index, ValidateLevel validate_level) const {
   int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
        offset += chunk_size_, chunk_index++) {
     auto in_chunk = input_table->Slice(offset, chunk_size_);
-    GAR_RETURN_NOT_OK(
-        WriteChunk(in_chunk, vertex_chunk_index, chunk_index, validate_level));
+    GAR_RETURN_NOT_OK(writeAdjListChunk(in_chunk, vertex_chunk_index,
+                                        chunk_index, validate_level));
+    GAR_RETURN_NOT_OK(WritePropertyChunk(in_chunk, vertex_chunk_index,
+                                         chunk_index, validate_level));
   }
   return Status::OK();
 }
@@ -849,6 +912,8 @@ Status EdgeChunkWriter::WriteTable(
 Status EdgeChunkWriter::SortAndWriteAdjListTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  // check before the offset chunk is written
+  GAR_RETURN_NOT_OK(validateVertexIds(input_table, validate_level));
   GAR_ASSIGN_OR_RAISE(
       auto response_table,
       sortTable(input_table, getSortColumnName(adj_list_type_)));
@@ -861,7 +926,7 @@ Status EdgeChunkWriter::SortAndWriteAdjListTable(
     GAR_RETURN_NOT_OK(
         WriteOffsetChunk(offset_table, vertex_chunk_index, validate_level));
   }
-  return WriteAdjListTable(response_table, vertex_chunk_index,
+  return writeAdjListTable(response_table, vertex_chunk_index,
                            start_chunk_index, validate_level);
 }
 
@@ -890,6 +955,8 @@ Status EdgeChunkWriter::SortAndWritePropertyTable(
 Status EdgeChunkWriter::SortAndWriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  // check before the offset chunk is written
+  GAR_RETURN_NOT_OK(validateVertexIds(input_table, validate_level));
   GAR_ASSIGN_OR_RAISE(
       auto response_table,
       sortTable(input_table, getSortColumnName(adj_list_type_)));
@@ -904,7 +971,7 @@ Status EdgeChunkWriter::SortAndWriteTable(
         WriteOffsetChunk(offset_table, vertex_chunk_index, validate_level));
   }
 
-  return WriteTable(response_table, vertex_chunk_index, start_chunk_index,
+  return writeTable(response_table, vertex_chunk_index, start_chunk_index,
                     validate_level);
 }
 

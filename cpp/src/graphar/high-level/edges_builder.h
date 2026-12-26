@@ -282,7 +282,9 @@ class EdgesBuilder {
    * and the data in builder is not saved;
    *
    * ValidateLevel::strong_validate: besides weak_validate, also validate the
-   * schema of the edge is consistent with the info defined.
+   * schema of the edge is consistent with the info defined, and the vertex id
+   * on the side used for partitioning (the source, or the destination for the
+   * by-dest adj list types) is in [0, num_vertices).
    *
    * @param e The edge to add.
    * @param validate_level The validate level for this operation,
@@ -466,6 +468,9 @@ class EdgesBuilder {
       return e.GetSource() / vertex_chunk_size_;
     }
   }
+
+  // Check the vertex id on the side used for partitioning.
+  Status validateVertexId(const Edge& e) const;
 
   /**
    * @brief Check if adding an edge is allowed.
