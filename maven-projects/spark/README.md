@@ -10,7 +10,7 @@ GraphAr Spark uses maven as a package build system.
 
 Building requires:
 
-- JDK 8 or JDK 11
+- JDK 17 (the `spark-3.5` profile produces Java 11 bytecode)
 - Maven 3.2.0 or higher
 
 ### Building
@@ -31,9 +31,9 @@ Build the package:
     $ mvn clean install -DskipTests
 ```
 
-GraphAr Spark uses Maven Profiles to support multiple Spark Versions. By default it is built with Spark 3.2.x or profile `datasources-32`. To built with Spark 3.3.4 use `-P datasources-33` (`mvn clean install -DskipTests -P datasources-33`).
+GraphAr Spark supports the Spark release lines maintained upstream, each with a Maven profile: `spark-3.5` (default, Scala 2.12), `spark-4.1`, `spark-4.2` and `spark-4.3` (Scala 2.13, Java 17). For example: `mvn clean install -DskipTests -P spark-4.3`. Build with JDK 17.
 
-After compilation, the package file graphar-x.x.x-SNAPSHOT-shaded.jar is generated in the directory ``spark/graphar/target/``.
+After compilation, the library is generated as ``spark/graphar/target/graphar-spark-<line>_<scala>-x.x.x-SNAPSHOT.jar`` (for example ``graphar-spark-3.5_2.12``), and the same library with its dependencies, for ``spark.jars``, ``spark-submit`` and PySpark, as ``spark/runtime/target/graphar-spark-runtime-<line>_<scala>-x.x.x-SNAPSHOT.jar``. With the `spark-3.5` profile, the examples are built into ``spark/examples/target/graphar-spark-examples-x.x.x-SNAPSHOT-shaded.jar``.
 
 Build the package and run the unit tests:
 
@@ -56,8 +56,8 @@ Build and run the unit tests:
 Build and run certain unit test:
 
 ```bash
-    $ GAR_TEST_DATA=${PWD}/testing mvn clean test -Dsuites='org.apache.graphar.GraphInfoSuite'   # run the GraphInfo test suite
-    $ GAR_TEST_DATA=${PWD}/testing mvn clean test -Dsuites='org.apache.graphar.GraphInfoSuite load graph info'  # run the `load graph info` test of test suite
+    $ GAR_TEST_DATA=${PWD}/testing mvn clean test -Dsuites='org.apache.graphar.spark.GraphInfoSuite'   # run the GraphInfo test suite
+    $ GAR_TEST_DATA=${PWD}/testing mvn clean test -Dsuites='org.apache.graphar.spark.GraphInfoSuite load graph info'  # run the `load graph info` test of test suite
 ```
 
 ### Generate API document
@@ -65,7 +65,7 @@ Build and run certain unit test:
 Building the API document with maven:
 
 ```bash
-    $ mvn scala:doc
+    $ mvn compile scala:doc
 ```
 
 The API document is generated in the directory ``spark/graphar/target/site/scaladocs``.
@@ -73,19 +73,19 @@ The API document is generated in the directory ``spark/graphar/target/site/scala
 ## Running Neo4j to GraphAr example
 
 Spark provides a simple example to convert Neo4j data to GraphAr data.
-The example is located in the directory ``spark/graphar/src/main/scala/org/apache/graphar/example/``.
+The example is located in the directory ``spark/examples/src/main/scala/org/apache/graphar/spark/example/``.
 
 To run the example, download Spark and Neo4j first.
 
-### Spark 3.2.x
+### Spark 3.5.x
 
-Spark 3.2.x is the recommended runtime to use. The rest of the instructions are provided assuming Spark 3.2.x. Alternative supported Spark version is 3.3.4, to force building with it use Maven Profile `datasources-33`.
+The examples run on Spark 3.5.x, because the Neo4j and Nebula connectors are published for Spark 3 only. The rest of the instructions are provided assuming Spark 3.5.10.
 
 To place Spark under `${HOME}`:
 
 ```bash
-scripts/get-spark-to-home.sh
-export SPARK_HOME="${HOME}/spark-3.2.2-bin-hadoop3.2"
+scripts/get-spark-to-home.sh spark-3.5.10 spark-3.5.10-bin-hadoop3
+export SPARK_HOME="${HOME}/spark-3.5.10-bin-hadoop3"
 export PATH="${SPARK_HOME}/bin":"${PATH}"
 ```
 
@@ -164,19 +164,19 @@ We can write a json configuration file like `import/neo4j.json` to do the import
 Running this example requires `Docker` to be installed, if not, follow [this link](https://docs.docker.com/engine/install/). Run `docker version` to check it.
 
 Spark provides a simple example to convert NebulaGraph data to GraphAr data.
-The example is located in the directory ``spark/graphar/src/main/scala/org/apache/graphar/example/``.
+The example is located in the directory ``spark/examples/src/main/scala/org/apache/graphar/spark/example/``.
 
 To run the example, download Spark and NebulaGraph first.
 
-### Spark 3.2.x
+### Spark 3.5.x
 
-Spark 3.2.x is the recommended runtime to use. The rest of the instructions are provided assuming Spark 3.2.x.
+The rest of the instructions are provided assuming Spark 3.5.10.
 
 To place Spark under `${HOME}`:
 
 ```bash
-scripts/get-spark-to-home.sh
-export SPARK_HOME="${HOME}/spark-3.2.2-bin-hadoop3.2"
+scripts/get-spark-to-home.sh spark-3.5.10 spark-3.5.10-bin-hadoop3
+export SPARK_HOME="${HOME}/spark-3.5.10-bin-hadoop3"
 export PATH="${SPARK_HOME}/bin":"${PATH}"
 ```
 
@@ -237,7 +237,7 @@ The example will import the basketballplayer graph from GraphAr to NebulaGraph a
 ## Running the local LDBC sample data to GraphAr example
 
 we provide a simple example to convert LDBC sample data to GraphAr data.
-this example is located in the directory ``spark/graphar/src/main/scala/org/apache/graphar/example/``.
+this example is located in the directory ``spark/graphar/src/main/scala/org/apache/graphar/spark/example/``.
 
 To run the example, first build the project:
 

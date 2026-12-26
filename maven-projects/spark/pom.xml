@@ -31,133 +31,234 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>spark</artifactId>
+    <artifactId>graphar-spark-parent</artifactId>
     <packaging>pom</packaging>
+    <name>Apache GraphAr Spark Parent</name>
 
+    <!--
+      GraphAr supports the Spark release lines that Apache Spark maintains
+      (https://spark.apache.org/versioning-policy.html), each at its latest
+      patch release. One profile per line selects the Spark, Scala and Java
+      versions and the shim sources in graphar/src/main/scala-spark-<shim>.
+      The default profile is the 3.5 line.
+
+      Every line publishes its own artifacts, named after the Spark line and
+      the Scala binary version like other Spark libraries:
+        graphar-spark-<line>_<scala>          the library (thin jar)
+        graphar-spark-runtime-<line>_<scala>  the library with its
+                                              dependencies, for spark.jars
+    -->
     <properties>
-        <scala.version>2.12.15</scala.version>
+        <spark.version>3.5.10</spark.version>
+        <scala.version>2.12.18</scala.version>
         <scala.binary.version>2.12</scala.binary.version>
-        <PermGen>512m</PermGen>
-        <MaxPermGen>1024m</MaxPermGen>
-        <maven.compiler.source>1.8</maven.compiler.source>
-        <maven.compiler.target>1.8</maven.compiler.target>
-        <semanticdb-scalac.version>4.8.15</semanticdb-scalac.version>
+        <java.release>11</java.release>
+        <spark.shim>3.5</spark.shim>
+        <spark.line>3.5</spark.line>
+        <maven.compiler.release>${java.release}</maven.compiler.release>
+        <semanticdb-scalac.version>4.17.4</semanticdb-scalac.version>
+        <scala-maven-plugin.version>4.9.2</scala-maven-plugin.version>
+        <scalatest.version>3.2.19</scalatest.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <jackson.version>2.15.4</jackson.version>
     </properties>
 
     <profiles>
         <profile>
-            <id>datasources-32</id>
-            <properties>
-                <sbt.project.name>graphar</sbt.project.name>
-                <spark.version>3.2.4</spark.version>
-            </properties>
-            <modules>
-                <module>graphar</module>
-                <module>datasources-32</module>
-            </modules>
-        </profile>
-        <profile>
-            <id>datasources-33</id>
-            <properties>
-                <sbt.project.name>graphar</sbt.project.name>
-                <spark.version>3.3.4</spark.version>
-            </properties>
-            <modules>
-                <module>graphar</module>
-                <module>datasources-33</module>
-            </modules>
-        </profile>
-        <profile>
-            <id>datasources-34</id>
-            <properties>
-                <sbt.project.name>graphar</sbt.project.name>
-                <spark.version>3.4.3</spark.version>
-            </properties>
-            <modules>
-                <module>graphar</module>
-                <module>datasources-34</module>
-            </modules>
-        </profile>
-        <profile>
-            <id>datasources-35</id>
-            <properties>
-                <sbt.project.name>graphar</sbt.project.name>
-                <spark.version>3.5.1</spark.version>
-            </properties>
-            <modules>
-                <module>graphar</module>
-                <module>datasources-35</module>
-            </modules>
+            <id>spark-3.5</id>
             <activation>
                 <activeByDefault>true</activeByDefault>
             </activation>
+            <properties>
+                <spark.version>3.5.10</spark.version>
+                <scala.version>2.12.18</scala.version>
+                <scala.binary.version>2.12</scala.binary.version>
+                <java.release>11</java.release>
+                <spark.shim>3.5</spark.shim>
+                <spark.line>3.5</spark.line>
+            </properties>
+            <modules>
+                <module>graphar</module>
+                <module>runtime</module>
+                <!-- the Neo4j and Nebula connectors are only available for Spark 3 -->
+                <module>examples</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>spark-4.1</id>
+            <properties>
+                <spark.version>4.1.4</spark.version>
+                <scala.version>2.13.18</scala.version>
+                <scala.binary.version>2.13</scala.binary.version>
+                <java.release>17</java.release>
+                <spark.shim>4</spark.shim>
+                <spark.line>4.1</spark.line>
+            </properties>
+            <modules>
+                <module>graphar</module>
+                <module>runtime</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>spark-4.2</id>
+            <properties>
+                <spark.version>4.2.1</spark.version>
+                <scala.version>2.13.18</scala.version>
+                <scala.binary.version>2.13</scala.binary.version>
+                <java.release>17</java.release>
+                <spark.shim>4</spark.shim>
+                <spark.line>4.2</spark.line>
+            </properties>
+            <modules>
+                <module>graphar</module>
+                <module>runtime</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>spark-4.3</id>
+            <properties>
+                <spark.version>4.3.0</spark.version>
+                <scala.version>2.13.18</scala.version>
+                <scala.binary.version>2.13</scala.binary.version>
+                <java.release>17</java.release>
+                <spark.shim>4</spark.shim>
+                <spark.line>4.3</spark.line>
+            </properties>
+            <modules>
+                <module>graphar</module>
+                <module>runtime</module>
+            </modules>
         </profile>
     </profiles>
+
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>net.alchim31.maven</groupId>
+                    <artifactId>scala-maven-plugin</artifactId>
+                    <version>${scala-maven-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>add-source</goal>
+                                <goal>compile</goal>
+                                <goal>testCompile</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                    <configuration>
+                        <scalaVersion>${scala.version}</scalaVersion>
+                        <scalaCompatVersion>${scala.binary.version}</scalaCompatVersion>
+                        <release>${java.release}</release>
+                        <jvmArgs>
+                            <jvmArg>-Xss4096K</jvmArg>
+                            <jvmArg>-Xms64m</jvmArg>
+                            <jvmArg>-Xmx1024m</jvmArg>
+                        </jvmArgs>
+                        <args>
+                            <arg>-Ywarn-unused</arg>
+                        </args>
+                        <compilerPlugins>
+                            <compilerPlugin>
+                                <groupId>org.scalameta</groupId>
+                                <artifactId>semanticdb-scalac_${scala.version}</artifactId>
+                                <version>${semanticdb-scalac.version}</version>
+                            </compilerPlugin>
+                        </compilerPlugins>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.scalatest</groupId>
+                    <artifactId>scalatest-maven-plugin</artifactId>
+                    <version>2.2.0</version>
+                    <executions>
+                        <execution>
+                            <id>test</id>
+                            <goals>
+                                <goal>test</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-shade-plugin</artifactId>
+                    <version>3.6.0</version>
+                    <executions>
+                        <execution>
+                            <phase>package</phase>
+                            <goals>
+                                <goal>shade</goal>
+                            </goals>
+                            <configuration>
+                                <minimizeJar>false</minimizeJar>
+                                <shadedArtifactAttached>true</shadedArtifactAttached>
+                                <createDependencyReducedPom>false</createDependencyReducedPom>
+                                <filters>
+                                    <filter>
+                                        <artifact>*:*</artifact>
+                                        <excludes>
+                                            <exclude>META-INF/*.SF</exclude>
+                                            <exclude>META-INF/*.DSA</exclude>
+                                            <exclude>META-INF/*.RSA</exclude>
+                                            <exclude>META-INF/versions/*/module-info.class</exclude>
+                                            <exclude>module-info.class</exclude>
+                                            <exclude>**/log4j.properties</exclude>
+                                        </excludes>
+                                    </filter>
+                                </filters>
+                                <transformers>
+                                    <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                    <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                                        <resource>reference.conf</resource>
+                                    </transformer>
+                                </transformers>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>io.github.evis</groupId>
+                    <artifactId>scalafix-maven-plugin_2.13</artifactId>
+                    <version>0.1.8_0.11.0</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
+            <plugin>
+                <!--
+                  Writes the installed and deployed poms with ${revision} and the
+                  artifactIds of the selected Spark line resolved.
+                -->
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+            </plugin>
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>
                 <version>${spotless-maven-plugin.version}</version>
                 <configuration>
-                    <!-- define a language-specific format -->
                     <java>
-                        <!-- no need to specify files, inferred automatically, but you can if you want -->
-                        <!-- apply a specific flavor of google-java-format and reflow long strings -->
                         <googleJavaFormat>
                             <version>1.13.0</version>
                             <style>AOSP</style>
                         </googleJavaFormat>
                     </java>
                     <scala>
+                        <includes>
+                            <include>src/**/*.scala</include>
+                        </includes>
                         <scalafmt>
-                            <file>${project.basedir}/.scalafmt.conf</file> <!-- optional -->
+                            <file>${project.basedir}/.scalafmt.conf</file>
                         </scalafmt>
                     </scala>
                 </configuration>
             </plugin>
             <plugin>
-                <groupId>org.scala-tools</groupId>
-                <artifactId>maven-scala-plugin</artifactId>
-                <version>2.15.2</version>
-                <configuration>
-                    <scalaVersion>${scala.version}</scalaVersion>
-                    <args>
-                        <arg>-target:jvm-${maven.compiler.target}</arg>
-                    </args>
-                    <jvmArgs>
-                        <jvmArg>-Xss4096K</jvmArg>
-                    </jvmArgs>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>scala-compile</id>
-                        <goals>
-                            <goal>compile</goal>
-                        </goals>
-                        <configuration>
-                            <excludes>
-                                <exclude>META-INF/*.SF</exclude>
-                                <exclude>META-INF/*.DSA</exclude>
-                                <exclude>META-INF/*.RSA</exclude>
-                            </excludes>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>scala-test-compile</id>
-                        <goals>
-                            <goal>testCompile</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.8</version>
+                <version>0.8.13</version>
                 <executions>
                     <execution>
                         <goals>
