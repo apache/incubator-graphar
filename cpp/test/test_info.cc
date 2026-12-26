@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>

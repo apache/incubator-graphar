@@ -120,7 +120,8 @@ impl GraphInfo {
         out
     }
 
-    /// Return the logical prefix.
+    /// Return the data prefix. Loading a graph resolves relative prefixes
+    /// against the YAML directory, while dumping preserves the original value.
     pub fn prefix(&self) -> String {
         self.0.GetPrefix().to_string()
     }
@@ -543,7 +544,9 @@ mod tests {
 
         let loaded = GraphInfo::load(&graph_path).unwrap();
         assert_eq!(loaded.name(), "my_graph");
-        assert_eq!(loaded.prefix(), "graph/");
+        let expected = dir.path().canonicalize().unwrap().join("graph/");
+        assert_eq!(loaded.prefix(), expected.to_str().unwrap());
+        assert!(loaded.dump().unwrap().contains("prefix: graph/"));
         assert_eq!(loaded.vertex_info_num(), 1);
         assert_eq!(loaded.edge_info_num(), 1);
         assert!(loaded.vertex_info("person").is_some());
