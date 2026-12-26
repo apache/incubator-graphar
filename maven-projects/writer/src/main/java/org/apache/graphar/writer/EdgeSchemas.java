@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apache.graphar.info.Property;
 import org.apache.graphar.info.PropertyGroup;
+import org.apache.graphar.info.type.Cardinality;
 import org.apache.graphar.info.type.DataType;
 import org.apache.graphar.io.ColumnType;
 import org.apache.graphar.io.Field;
@@ -63,8 +64,9 @@ final class EdgeSchemas {
         return new Schema(fields);
     }
 
+    /** Returns whether a record holds a list: a list type, or a list or set cardinality. */
     static boolean isList(Property property) {
-        return property.getDataType().isList();
+        return property.getDataType().isList() || property.getCardinality() != Cardinality.SINGLE;
     }
 
     static DataType elementType(Property property) {

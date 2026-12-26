@@ -35,6 +35,7 @@ import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
 import org.apache.graphar.info.PropertyGroup;
+import org.apache.graphar.info.VertexInfo;
 import org.apache.graphar.info.type.AdjListType;
 import org.apache.graphar.info.type.FileType;
 import org.apache.graphar.io.PhysicalWriter;
@@ -42,14 +43,15 @@ import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.storage.Storage;
 
 /**
- * Entry point for writing GraphAr edges without JNI. Metadata comes from {@code graphar-info},
- * chunk arithmetic from {@code graphar-core}, GraphAr control files from a {@link Storage}, and
- * every data chunk from a format-specific {@link PhysicalWriter}.
+ * Entry point for writing GraphAr vertices and edges without JNI. Metadata comes from {@code
+ * graphar-info}, chunk arithmetic from {@code graphar-core}, GraphAr control files from a {@link
+ * Storage}, and every data chunk from a format-specific {@link PhysicalWriter}.
  *
- * <p>This writer publishes the ordered adjacency layouts of one edge type: adjacency chunks, offset
- * chunks, edge property group chunks, the per-partition edge count files and the vertex count file.
- * Vertex chunks and graph metadata files are not written. Only Parquet layouts and property groups
- * are accepted, and a layout must be written whole in one call.
+ * <p>This writer publishes the property group chunks and the count file of one vertex type, and the
+ * ordered adjacency layouts of one edge type: adjacency chunks, offset chunks, edge property group
+ * chunks, the per-partition edge count files and the vertex count file. Graph metadata files are
+ * not written. Only Parquet layouts and property groups are accepted, and a vertex type or a layout
+ * must be written whole in one call.
  */
 public final class GraphWriter {
     private final GraphInfo graphInfo;
@@ -64,7 +66,7 @@ public final class GraphWriter {
      * @param graphInfo the graph metadata
      * @param datasetRoot the directory that relative chunk paths resolve against
      * @param storage the storage that receives the GraphAr control files
-     * @param physicalWriter the writer for adjacency, offset and edge property chunks
+     * @param physicalWriter the writer for vertex, adjacency, offset and edge property chunks
      */
     public GraphWriter(
             GraphInfo graphInfo, URI datasetRoot, Storage storage, PhysicalWriter physicalWriter) {
@@ -81,7 +83,7 @@ public final class GraphWriter {
      * @param graphInfo the graph metadata
      * @param datasetRoot the directory that relative chunk paths resolve against
      * @param storage the storage that receives the GraphAr control files
-     * @param physicalWriter the writer for adjacency, offset and edge property chunks
+     * @param physicalWriter the writer for vertex, adjacency, offset and edge property chunks
      * @param writeMode {@link WriteMode#CREATE_NEW} or {@link WriteMode#OVERWRITE}
      * @throws IllegalArgumentException if {@code writeMode} is {@link WriteMode#APPEND}, which
      *     cannot extend a chunk file
@@ -282,6 +284,84 @@ public final class GraphWriter {
                 }
                 failure.addSuppressed(exception);
             }
+        }
+    }
+
+    /**
+     * Writes every vertex of one declared vertex type.
+     *
+     * @param vertexType the vertex type
+     * @param vertices the vertices in index order, each mapping every declared property name to its
+     *     value; consumed once
+     * @return the number of vertices written
+     * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
+     *     already published and this writer does not overwrite
+     * @throws IllegalArgumentException if the vertex type is not declared or is not stored as
+     *     Parquet, or if a vertex has property values that do not match the declared names, types,
+     *     cardinality and nullability
+     * @see #writeVertices(VertexInfo, Iterator)
+     */
+    public long writeVertices(String vertexType, Iterator<Map<String, Object>> vertices)
+            throws IOException {
+        return writeVertices(graphInfo.getVertexInfo(vertexType), vertices);
+    }
+
+    /**
+     * Writes every vertex of one vertex type.
+     *
+     * <p>The first vertex gets index 0 and every next one the following index. Each vertex chunk is
+     * written as one chunk per property group, all from the same vertices, so the groups cannot
+     * disagree on the row count; at most one vertex chunk is held in memory. The count file is
+     * written after every chunk and marks the vertex type as complete: when the input or a write
+     * fails, no count file is written by this call. An empty input writes a count of 0 and no
+     * chunks.
+     *
+     * @param vertexInfo the vertex metadata
+     * @param vertices the vertices in index order, each mapping every declared property name to its
+     *     value; consumed once
+     * @return the number of vertices written
+     * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
+     *     already published and this writer does not overwrite
+     * @throws IllegalArgumentException if the vertex type is not stored as Parquet, or if a vertex
+     *     is null or has property values that do not match the declared names, types, cardinality
+     *     and nullability
+     */
+    public long writeVertices(VertexInfo vertexInfo, Iterator<Map<String, Object>> vertices)
+            throws IOException {
+        Objects.requireNonNull(vertexInfo, "Vertex info cannot be null.");
+        Objects.requireNonNull(vertices, "Vertices cannot be null.");
+        if (!vertexInfo.isValidated()) {
+            throw new IllegalArgumentException("Vertex info must be valid before writing data.");
+        }
+        List<PropertyGroup> groups = new ArrayList<>();
+        for (int index = 0; index < vertexInfo.getPropertyGroupNum(); index++) {
+            PropertyGroup group = vertexInfo.getPropertyGroupByIndex(index);
+            requireParquet(group.getFileType(), "vertex property group");
+            EdgeSchemas.propertyGroup(group);
+            groups.add(group);
+        }
+        ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
+        requireDistinctPaths(vertexInfo, groups, files);
+        URI countUri = vertexInfo.getVerticesNumFileUri();
+        if (writeMode == WriteMode.CREATE_NEW && files.exists(countUri)) {
+            throw new FileAlreadyExistsException(files.resolve(countUri).toString());
+        }
+        long count =
+                new VertexChunkWriter(vertexInfo, files, physicalWriter, writeMode, groups)
+                        .write(vertices);
+        files.writeLong(countUri, count);
+        return count;
+    }
+
+    /** Fails if two property groups would write the same chunk files. */
+    private static void requireDistinctPaths(
+            VertexInfo vertexInfo, List<PropertyGroup> groups, ControlFiles files) {
+        Map<URI, String> owners = new HashMap<>();
+        for (PropertyGroup group : groups) {
+            requireUnowned(
+                    owners,
+                    files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)),
+                    "property group " + group);
         }
     }
 
