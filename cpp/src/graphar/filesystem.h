@@ -78,7 +78,8 @@ class FileSystem {
    */
   Result<std::shared_ptr<arrow::Table>> ReadFileToTable(
       const std::string& path, FileType file_type,
-      const util::FilterOptions& options = {}) const noexcept;
+      const util::FilterOptions& options = {},
+      int64_t row_offset = 0) const noexcept;
 
   /**
    * @brief Read the selected columns of a Parquet file as an arrow::Table.

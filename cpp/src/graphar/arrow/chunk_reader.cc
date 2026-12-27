@@ -280,16 +280,21 @@ VertexPropertyArrowChunkReader::GetChunkV2() {
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetChunkV1() {
   GAR_RETURN_NOT_OK(util::CheckFilterOptions(filter_options_, property_group_));
-  if (chunk_table_ == nullptr) {
+  IdType row_offset = seek_id_ - chunk_index_ * vertex_info_->GetChunkSize();
+  const bool filter_from_offset =
+      filter_options_.filter != nullptr && row_offset > 0;
+  const IdType read_offset = filter_from_offset ? row_offset : 0;
+  std::shared_ptr<arrow::Table> table =
+      filter_from_offset ? nullptr : chunk_table_;
+  if (table == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
         vertex_info_->GetFilePath(property_group_, chunk_index_));
     std::string path = prefix_ + chunk_file_path;
     if (property_names_.empty()) {
       GAR_ASSIGN_OR_RAISE(
-          chunk_table_,
-          fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                               filter_options_));
+          table, fs_->ReadFileToTable(path, property_group_->GetFileType(),
+                                      filter_options_, read_offset));
     } else {
       util::FilterOptions temp_filter_options;
       temp_filter_options.filter = filter_options_.filter;
@@ -307,17 +312,18 @@ VertexPropertyArrowChunkReader::GetChunkV1() {
         temp_filter_options.columns = filter_options_.columns;
       }
       GAR_ASSIGN_OR_RAISE(
-          chunk_table_,
-          fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                               temp_filter_options));
+          table, fs_->ReadFileToTable(path, property_group_->GetFileType(),
+                                      temp_filter_options, read_offset));
     }
     // TODO(acezen): filter pushdown doesn't support cast schema now
     if (schema_ != nullptr && filter_options_.filter == nullptr) {
-      GAR_RETURN_NOT_OK(
-          CastTableWithSchema(chunk_table_, schema_, &chunk_table_));
+      GAR_RETURN_NOT_OK(CastTableWithSchema(table, schema_, &table));
     }
   }
-  IdType row_offset = seek_id_ - chunk_index_ * vertex_info_->GetChunkSize();
+  if (filter_from_offset) {
+    return table;
+  }
+  chunk_table_ = table;
   return chunk_table_->Slice(row_offset);
 }
 
@@ -342,18 +348,27 @@ Result<std::shared_ptr<arrow::Table>> VertexPropertyArrowChunkReader::GetChunk(
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetLabelChunk() {
   FileType filetype = FileType::PARQUET;
-  if (chunk_table_ == nullptr) {
+  IdType row_offset = seek_id_ - chunk_index_ * vertex_info_->GetChunkSize();
+  const bool filter_from_offset =
+      filter_options_.filter != nullptr && row_offset > 0;
+  std::shared_ptr<arrow::Table> table =
+      filter_from_offset ? nullptr : chunk_table_;
+  if (table == nullptr) {
     std::string path = prefix_ + vertex_info_->GetPrefix() + "labels/chunk" +
                        std::to_string(chunk_index_);
-    GAR_ASSIGN_OR_RAISE(chunk_table_,
-                        fs_->ReadFileToTable(path, filetype, filter_options_));
+    GAR_ASSIGN_OR_RAISE(
+        table, fs_->ReadFileToTable(path, filetype, filter_options_,
+                                    filter_from_offset ? row_offset : 0));
     // TODO(acezen): filter pushdown doesn't support cast schema now
     // if (schema_ != nullptr && filter_options_.filter == nullptr) {
     //   GAR_RETURN_NOT_OK(
     //       CastTableWithSchema(chunk_table_, schema_, &chunk_table_));
     // }
   }
-  IdType row_offset = seek_id_ - chunk_index_ * vertex_info_->GetChunkSize();
+  if (filter_from_offset) {
+    return table;
+  }
+  chunk_table_ = table;
   return chunk_table_->Slice(row_offset);
 }
 
