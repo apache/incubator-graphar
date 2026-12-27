@@ -72,14 +72,18 @@ public class GraphWriterMetadataTest {
     }
 
     @Test
-    public void vertexAndEdgeFilesResolveAgainstTheGraphFile() throws IOException {
+    public void vertexAndEdgeFilesAreWrittenNextToTheGraphFile() throws IOException {
         Path root = folder.getRoot().toPath();
         GraphInfo graph = graph(root.toUri(), "types/person.yml", "../shared/knows.yml");
 
         TestGraphs.writer(graph, root).writeMetadata(URI.create("meta/tiny.graph.yml"));
 
-        assertTrue(Files.exists(root.resolve("meta/types/person.yml")));
-        assertTrue(Files.exists(root.resolve("shared/knows.yml")));
+        assertEquals(
+                List.of(
+                        "meta/person.vertex.yml",
+                        "meta/person_knows_person.edge.yml",
+                        "meta/tiny.graph.yml"),
+                TestGraphs.files(root));
         assertSameGraph(graph, load(root.resolve("meta/tiny.graph.yml")));
     }
 
@@ -138,6 +142,15 @@ public class GraphWriterMetadataTest {
     public void aGraphLoadedFromAPathWithoutASchemeDescribesTheNewDatasetToo() throws IOException {
         for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
             assertDescribesTheNewDataset(mode, path -> URI.create(path.toUri().getRawPath()));
+        }
+    }
+
+    @Test
+    public void aGraphLoadedFromARelativePathDescribesTheNewDatasetToo() throws IOException {
+        Path workingDirectory = Path.of("").toAbsolutePath();
+        for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+            assertDescribesTheNewDataset(
+                    mode, path -> URI.create(workingDirectory.relativize(path).toString()));
         }
     }
 
@@ -204,19 +217,32 @@ public class GraphWriterMetadataTest {
     }
 
     @Test
-    public void aRelativeStoreUriOverridesTheLocationOfALoadedGraph() throws IOException {
-        Path root = folder.getRoot().toPath();
-        TestGraphs.writer(graph(root.toUri(), "person.yml", "knows.yml"), root.resolve("old"))
-                .writeMetadata(GRAPH_YAML);
-        GraphInfo loaded = load(root.resolve("old/tiny.graph.yml"));
-        loaded.setStoreUri(loaded.getVertexInfos().get(0), URI.create("types/person.yml"));
+    public void aDeclaredLocationInAnotherDatasetIsNotWritten() throws IOException {
+        for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+            Path root = folder.newFolder().toPath();
+            Path oldRoot = root.resolve("old");
+            TestGraphs.writer(graph(URI.create("./"), "person.yml", "knows.yml"), oldRoot)
+                    .writeMetadata(GRAPH_YAML);
+            Map<String, String> before = contents(oldRoot);
+            GraphInfo graph =
+                    graph(
+                            URI.create("./"),
+                            "old/person.vertex.yml",
+                            "old/person_knows_person.edge.yml");
 
-        TestGraphs.writer(loaded, root.resolve("new")).writeMetadata(GRAPH_YAML);
+            new GraphWriter(
+                            graph,
+                            root.toUri(),
+                            TestGraphs.STORAGE,
+                            new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                            mode)
+                    .writeMetadata(GRAPH_YAML);
 
-        assertEquals(
-                List.of("person_knows_person.edge.yml", "tiny.graph.yml", "types/person.yml"),
-                TestGraphs.files(root.resolve("new")));
-        load(root.resolve("new/tiny.graph.yml"));
+            assertEquals(before, contents(oldRoot));
+            assertTrue(Files.exists(root.resolve("person.vertex.yml")));
+            assertTrue(Files.exists(root.resolve("person_knows_person.edge.yml")));
+            load(root.resolve("tiny.graph.yml"));
+        }
     }
 
     @Test
@@ -272,13 +298,15 @@ public class GraphWriterMetadataTest {
     @Test
     public void rejectsTwoFilesAtOneLocation() throws IOException {
         Path root = folder.getRoot().toPath();
-        GraphInfo graph = graph(root.toUri(), "person.yml", "types/../person.yml");
+        GraphInfo graph = graph(root.toUri(), "person.vertex.yml", "person_knows_person.edge.yml");
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> TestGraphs.writer(graph, root).writeMetadata(GRAPH_YAML));
+                () ->
+                        TestGraphs.writer(graph, root)
+                                .writeMetadata(URI.create("x/../person.vertex.yml")));
 
-        assertFalse(Files.exists(root.resolve("person.yml")));
+        assertEquals(List.of(), TestGraphs.files(root));
     }
 
     @Test

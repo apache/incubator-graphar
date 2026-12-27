@@ -37,9 +37,10 @@ import org.apache.graphar.io.WriteMode;
  * reader that finds it also finds every file it refers to.
  *
  * <p>The files describe the dataset being written, not the one the metadata was loaded from: the
- * graph prefix is the way from the graph file to the dataset root, and an absolute location of a
- * vertex or edge file, which belongs to the loaded dataset, is replaced by the default file name
- * next to the graph file.
+ * graph prefix is the way from the graph file to the dataset root, and every vertex and edge file
+ * has its default name next to the graph file. The locations that the metadata declares are not
+ * used, because those of a loaded graph name the files of the loaded dataset, and a relative one
+ * cannot be told from a location chosen for the new dataset.
  */
 final class MetadataFiles {
     private final Map<URI, byte[]> contents = new LinkedHashMap<>();
@@ -50,15 +51,13 @@ final class MetadataFiles {
         }
         Map<URI, VertexInfo> vertices = new LinkedHashMap<>();
         for (VertexInfo vertexInfo : graphInfo.getVertexInfos()) {
-            URI location =
-                    location(graphInfo.getStoreUri(vertexInfo), vertexInfo.getType() + ".vertex");
+            URI location = fileName(vertexInfo.getType() + ".vertex");
             add(graphUri.resolve(location), vertexInfo.dump());
             vertices.put(location, vertexInfo);
         }
         Map<URI, EdgeInfo> edges = new LinkedHashMap<>();
         for (EdgeInfo edgeInfo : graphInfo.getEdgeInfos()) {
-            URI location =
-                    location(graphInfo.getStoreUri(edgeInfo), edgeInfo.getConcat() + ".edge");
+            URI location = fileName(edgeInfo.getConcat() + ".edge");
             add(graphUri.resolve(location), edgeInfo.dump());
             edges.put(location, edgeInfo);
         }
@@ -75,23 +74,12 @@ final class MetadataFiles {
         add(graphUri, written.dump(graphUri));
     }
 
-    /**
-     * Keeps a location relative to the graph file. An absolute one, with a scheme or as a file
-     * system path without one, becomes the default file name.
-     */
-    private static URI location(URI declared, String defaultName) {
-        boolean relative =
-                !declared.isAbsolute()
-                        && declared.getRawAuthority() == null
-                        && !declared.getRawPath().startsWith("/");
-        if (relative) {
-            return declared;
-        }
+    private static URI fileName(String name) {
         try {
-            return new URI(null, null, defaultName + ".yml", null);
+            return new URI(null, null, name + ".yml", null);
         } catch (URISyntaxException exception) {
             throw new IllegalArgumentException(
-                    "No file name for metadata of '" + defaultName + "'.", exception);
+                    "No file name for metadata of '" + name + "'.", exception);
         }
     }
 

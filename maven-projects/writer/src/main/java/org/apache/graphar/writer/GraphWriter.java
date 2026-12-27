@@ -122,12 +122,9 @@ public final class GraphWriter {
      * is the relative path from the graph file to that root, and is left out when the graph file is
      * in the root.
      *
-     * <p>A relative location that the graph metadata gives a vertex or edge file is resolved
-     * against {@code graphYamlUri}. An absolute location, which a loaded graph has for every file,
-     * names a file of the loaded dataset and is not used: the file is written next to the graph
-     * file as {@code <type>.vertex.yml} or {@code <src>_<edge>_<dst>.edge.yml}. So metadata loaded
-     * from one dataset can be written to another without touching the first. To choose another
-     * place, give the graph info a relative location with {@code GraphInfo.setStoreUri}.
+     * <p>Vertex and edge files are written next to the graph file as {@code <type>.vertex.yml} and
+     * {@code <src>_<edge>_<dst>.edge.yml}. Locations that the graph metadata declares are not used,
+     * so metadata loaded from one dataset can be written to another without touching the first.
      *
      * <p>The graph file is written last. Call this method after the data is written: the graph file
      * then marks a dataset that is ready to read.
