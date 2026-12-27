@@ -378,6 +378,73 @@ public class GraphWriterVertexTest {
     }
 
     @Test
+    public void rejectsVertexTypesThatShareAPathBeforeWriting() throws Exception {
+        String[][] cases = {
+            {"same/", "id/", "same/", "id/", "same/vertex_count"},
+            {"same/", "id/", "x/../same/", "name/", "same/vertex_count"},
+            {"", "id/", "", "id/", "vertex_count"},
+            {"a/", "b/id/", "a/b/", "id/", "a/b/id/chunk0"}
+        };
+        for (String[] item : cases) {
+            for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+                Path root = temporaryFolder.newFolder().toPath();
+                GraphInfo graph =
+                        new GraphInfo(
+                                "tiny",
+                                List.of(
+                                        typeOf("person", item[0], TestGraphs.group(item[1], ID)),
+                                        typeOf("item", item[2], TestGraphs.group(item[3], ID))),
+                                List.of(),
+                                root.toUri(),
+                                "gar/v1");
+                for (String type : List.of("person", "item")) {
+                    IllegalArgumentException error =
+                            assertThrows(
+                                    IllegalArgumentException.class,
+                                    () ->
+                                            writer(graph, root, mode)
+                                                    .writeVertices(
+                                                            type,
+                                                            List.of(
+                                                                            Map.<String, Object>of(
+                                                                                    "id", 1L))
+                                                                    .iterator()));
+
+                    assertTrue(error.getMessage(), error.getMessage().contains(item[4]));
+                    assertTrue(error.getMessage(), error.getMessage().contains("'person'"));
+                    assertTrue(error.getMessage(), error.getMessage().contains("'item'"));
+                    assertEquals(List.of(), TestGraphs.files(root));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void writesATypeNextToAnInvalidOne() throws Exception {
+        Path root = temporaryFolder.newFolder().toPath();
+        GraphInfo graph =
+                new GraphInfo(
+                        "tiny",
+                        List.of(
+                                typeOf("person", "person/", TestGraphs.group("id/", ID)),
+                                typeOf("item", null, TestGraphs.group("id/", ID))),
+                        List.of(),
+                        root.toUri(),
+                        "gar/v1");
+
+        assertEquals(
+                1L,
+                TestGraphs.writer(graph, root)
+                        .writeVertices(
+                                "person", List.of(Map.<String, Object>of("id", 1L)).iterator()));
+    }
+
+    private static VertexInfo typeOf(String type, String prefix, PropertyGroup group) {
+        return new VertexInfo(
+                type, 4, List.of(group), prefix == null ? null : URI.create(prefix), "gar/v1");
+    }
+
+    @Test
     public void rejectsAnUndeclaredVertexType() throws Exception {
         Path root = temporaryFolder.newFolder().toPath();
         GraphWriter writer = TestGraphs.writer(graphOf(tiny(), root), root);

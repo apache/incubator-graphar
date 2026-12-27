@@ -322,9 +322,9 @@ public final class GraphWriter {
      * @return the number of vertices written
      * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
      *     already published and this writer does not overwrite
-     * @throws IllegalArgumentException if the vertex type is not stored as Parquet, or if a vertex
-     *     is null or has property values that do not match the declared names, types, cardinality
-     *     and nullability
+     * @throws IllegalArgumentException if the vertex type is not stored as Parquet, if two outputs
+     *     of the graph's vertex types share a path, or if a vertex is null or has property values
+     *     that do not match the declared names, types, cardinality and nullability
      */
     public long writeVertices(VertexInfo vertexInfo, Iterator<Map<String, Object>> vertices)
             throws IOException {
@@ -341,7 +341,7 @@ public final class GraphWriter {
             groups.add(group);
         }
         ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
-        requireDistinctPaths(vertexInfo, groups, files);
+        requireDistinctPaths(vertexInfo, files);
         URI countUri = vertexInfo.getVerticesNumFileUri();
         if (writeMode == WriteMode.CREATE_NEW && files.exists(countUri)) {
             throw new FileAlreadyExistsException(files.resolve(countUri).toString());
@@ -353,15 +353,31 @@ public final class GraphWriter {
         return count;
     }
 
-    /** Fails if two property groups would write the same chunk files. */
-    private static void requireDistinctPaths(
-            VertexInfo vertexInfo, List<PropertyGroup> groups, ControlFiles files) {
+    /**
+     * Fails if two outputs of the graph's vertex types would be the same file. Every declared type
+     * counts, whether it was written or not, because a later write would replace this one's data.
+     * An invalid type is left out: it cannot be written.
+     */
+    private void requireDistinctPaths(VertexInfo vertexInfo, ControlFiles files) {
         Map<URI, String> owners = new HashMap<>();
-        for (PropertyGroup group : groups) {
+        requireUnowned(owners, vertexInfo, files);
+        for (VertexInfo other : graphInfo.getVertexInfos()) {
+            if (other.isValidated() && !other.getType().equals(vertexInfo.getType())) {
+                requireUnowned(owners, other, files);
+            }
+        }
+    }
+
+    private static void requireUnowned(
+            Map<URI, String> owners, VertexInfo vertexInfo, ControlFiles files) {
+        String type = " of vertex type '" + vertexInfo.getType() + "'";
+        requireUnowned(
+                owners, files.resolve(vertexInfo.getVerticesNumFileUri()), "vertex count" + type);
+        for (PropertyGroup group : vertexInfo.getPropertyGroups()) {
             requireUnowned(
                     owners,
                     files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)),
-                    "property group " + group);
+                    "property group " + group + type);
         }
     }
 
