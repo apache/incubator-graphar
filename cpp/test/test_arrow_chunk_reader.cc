@@ -383,6 +383,35 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
         }
       }
 
+      SECTION("Filter() applies to every GetChunkVersion") {
+        std::cout << "Vertex property Filter() with every GetChunkVersion:\n";
+        auto pg = graph_info->GetVertexInfo(src_type)->GetPropertyGroup(
+            filter_property);
+        auto read_with_filter = [&](graphar::GetChunkVersion version) {
+          auto maybe_reader =
+              VertexPropertyArrowChunkReader::Make(graph_info, src_type, pg);
+          REQUIRE(maybe_reader.status().ok());
+          auto reader = maybe_reader.value();
+          reader->Filter(filter);
+          auto result = reader->GetChunk(version);
+          REQUIRE(!result.has_error());
+          return result.value();
+        };
+
+        auto expected = read_with_filter(graphar::GetChunkVersion::V1);
+        auto actual_v2 = read_with_filter(graphar::GetChunkVersion::V2);
+        auto actual_auto = read_with_filter(graphar::GetChunkVersion::AUTO);
+
+        std::cout << "Chunk size (rows without filter): "
+                  << vertex_info->GetChunkSize() << '\n';
+        std::cout << "Expected rows (V1): " << expected->num_rows() << '\n';
+        std::cout << "Actual rows (V2): " << actual_v2->num_rows() << '\n';
+        std::cout << "Actual rows (AUTO): " << actual_auto->num_rows() << '\n';
+
+        REQUIRE(actual_auto->num_rows() == expected->num_rows());
+        REQUIRE(actual_v2->num_rows() == expected->num_rows());
+      }
+
       SECTION("pushdown property that don't exist") {
         std::cout << "Vertex property pushdown property that don't exist:\n";
         auto filter = _Equal(_Property("id"), _Literal(933));
