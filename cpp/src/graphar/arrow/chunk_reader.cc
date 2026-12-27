@@ -237,7 +237,8 @@ Status VertexPropertyArrowChunkReader::seek(IdType id) {
 
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetChunkV2() {
-  if (property_group_->GetFileType() != FileType::PARQUET) {
+  if (property_group_->GetFileType() != FileType::PARQUET ||
+      filter_options_.filter != nullptr) {
     return GetChunkV1();
   }
   GAR_RETURN_NOT_OK(util::CheckFilterOptions(filter_options_, property_group_));

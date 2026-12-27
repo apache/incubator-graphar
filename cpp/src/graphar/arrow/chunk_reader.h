@@ -250,7 +250,9 @@ class VertexPropertyArrowChunkReader {
    */
   Result<std::shared_ptr<arrow::Table>> GetChunkV1();
   /**
-   * @brief Read the chunk through the reader.
+   * @brief Read the chunk through the reader. Falls back to the scanner
+   * (V1) when the file is not Parquet or a row filter is set, because the
+   * reader can not apply row filters.
    */
   Result<std::shared_ptr<arrow::Table>> GetChunkV2();
 
