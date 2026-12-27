@@ -240,22 +240,21 @@ VertexPropertyArrowChunkReader::GetChunkV2() {
   if (property_group_->GetFileType() != FileType::PARQUET) {
     return GetChunkV1();
   }
+  GAR_RETURN_NOT_OK(util::CheckFilterOptions(filter_options_, property_group_));
   if (chunk_table_ == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
         vertex_info_->GetFilePath(property_group_, chunk_index_));
-    std::vector<std::string> property_names;
-    if (!filter_options_.columns && !property_names_.empty()) {
-      property_names = property_names_;
-    } else {
+    std::vector<std::string> property_names = property_names_;
+    if (filter_options_.columns) {
+      property_names = filter_options_.columns.value().get();
       if (!property_names_.empty()) {
-        for (const auto& col : filter_options_.columns.value().get()) {
+        for (const auto& col : property_names) {
           if (std::find(property_names_.begin(), property_names_.end(), col) ==
               property_names_.end()) {
             return Status::Invalid("Column ", col,
                                    " is not in select properties.");
           }
-          property_names.push_back(col);
         }
       }
     }
