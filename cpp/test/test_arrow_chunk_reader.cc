@@ -365,7 +365,7 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
           reader->Select(expected_cols);
           auto result = reader->GetChunk(version);
           REQUIRE(!result.has_error());
-          REQUIRE(result.value()->num_rows() == 100);
+          REQUIRE(result.value()->num_rows() == vertex_info->GetChunkSize());
           REQUIRE(result.value()->ColumnNames() == expected_cols);
 
           // "id" is in another property group
@@ -375,7 +375,11 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
           REQUIRE(maybe_reader.status().ok());
           reader = maybe_reader.value();
           reader->Select(other_group_cols);
-          REQUIRE(reader->GetChunk(version).error().IsInvalid());
+          auto error = reader->GetChunk(version).error();
+          REQUIRE(error.IsInvalid());
+          REQUIRE(error.message().find(
+                      "id in the columns does not match the property group") !=
+                  std::string::npos);
         }
       }
 

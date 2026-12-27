@@ -240,6 +240,7 @@ VertexPropertyArrowChunkReader::GetChunkV2() {
   if (property_group_->GetFileType() != FileType::PARQUET) {
     return GetChunkV1();
   }
+  GAR_RETURN_NOT_OK(util::CheckFilterOptions(filter_options_, property_group_));
   if (chunk_table_ == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
