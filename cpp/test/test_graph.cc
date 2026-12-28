@@ -213,9 +213,39 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
         for (size_t i = 0; i < float_array.size(); i++) {
           REQUIRE(float_array[i] == static_cast<float>(vertex.id()) + i);
         }
+        // The iterator reads the same list values as the vertex.
+        auto maybe_iter_float_array = it.property<FloatArray>(list_property);
+        REQUIRE(maybe_iter_float_array.status().ok());
+        auto iter_float_array = maybe_iter_float_array.value();
+        REQUIRE(iter_float_array.size() == float_array.size());
+        for (size_t i = 0; i < float_array.size(); i++) {
+          REQUIRE(iter_float_array[i] == float_array[i]);
+        }
         count++;
       }
       REQUIRE(count == 903);
+    }
+
+    // A scalar property is not a list property.
+    auto it = vertices->begin();
+    REQUIRE(it.property<FloatArray>("id").error().IsKeyError());
+    // A list property can not be read as a scalar value.
+    REQUIRE(it.property<float>(list_property).has_error());
+
+    // The values read through the iterator stay valid after the iterator
+    // moves on to another vertex chunk.
+    auto keep_it = vertices->begin() + 99;
+    auto kept = keep_it.property<FloatArray>(list_property).value();
+    REQUIRE(kept.size() == 3);
+    for (int step = 0; step < 2; ++step) {
+      ++keep_it;
+      auto next = keep_it.property<FloatArray>(list_property).value();
+      REQUIRE(next.size() == 3);
+    }
+    REQUIRE(keep_it.id() == 101);
+    REQUIRE(kept.size() == 3);
+    for (size_t i = 0; i < kept.size(); i++) {
+      REQUIRE(kept[i] == 99.0f + i);
     }
   }
 
