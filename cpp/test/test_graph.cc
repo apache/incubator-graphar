@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -525,6 +526,46 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     auto maybe_labels = invalid_it.label();
     REQUIRE(maybe_labels.has_error());
     REQUIRE(maybe_labels.error().IsIndexError());
+  }
+
+  SECTION("FilterFilteredCollectionKeepsOrder") {
+    std::string ldbc_path = test_data_dir + "/ldbc/parquet/ldbc.graph.yml";
+    auto maybe_ldbc_graph_info = GraphInfo::Load(ldbc_path);
+    REQUIRE(maybe_ldbc_graph_info.status().ok());
+    auto ldbc_graph_info = maybe_ldbc_graph_info.value();
+
+    auto maybe_universities = VerticesCollection::verticesWithLabel(
+        "university", ldbc_graph_info, "organisation");
+    REQUIRE(maybe_universities.status().ok());
+    auto universities = maybe_universities.value();
+    REQUIRE(universities->size() > 1);
+
+    std::vector<IdType> first_ids;
+    for (auto it = universities->begin(); it != universities->end(); ++it) {
+      first_ids.push_back(it.id());
+    }
+    REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
+
+    // Filter the filtered collection again with the same label: the result
+    // holds the same vertices and keeps the ascending order of the ids.
+    auto maybe_again =
+        VerticesCollection::verticesWithLabel("university", universities);
+    REQUIRE(maybe_again.status().ok());
+    auto again = maybe_again.value();
+    REQUIRE(again->size() == universities->size());
+
+    std::vector<IdType> second_ids;
+    for (auto it = again->begin(); it != again->end(); ++it) {
+      REQUIRE((*it).id() == it.id());
+      REQUIRE(it.hasLabel("university").value());
+      second_ids.push_back(it.id());
+    }
+    std::cout << "First ids after the second filter:";
+    for (size_t i = 0; i < second_ids.size() && i < 10; ++i) {
+      std::cout << ' ' << second_ids[i];
+    }
+    std::cout << std::endl;
+    REQUIRE(second_ids == first_ids);
   }
 }
 

@@ -480,6 +480,17 @@ class VerticesCollection {
   }
 
  private:
+  /**
+   * @brief Keep the ids that also appear in origin, in place.
+   *
+   * The order of ids is preserved.
+   *
+   * @param origin The ids of an already filtered collection.
+   * @param ids The ids to be intersected with origin.
+   */
+  static void IntersectIds(const std::vector<IdType>& origin,
+                           std::vector<IdType>* ids);
+
   std::shared_ptr<VertexInfo> vertex_info_;
   std::string prefix_;
   std::vector<std::string> labels_;

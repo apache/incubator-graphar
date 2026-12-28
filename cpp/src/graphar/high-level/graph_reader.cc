@@ -375,6 +375,16 @@ VerticesCollection::verticesWithLabelbyAcero(
   return vertices_collection;
 }
 
+void VerticesCollection::IntersectIds(const std::vector<IdType>& origin,
+                                      std::vector<IdType>* ids) {
+  std::unordered_set<IdType> origin_set(origin.begin(), origin.end());
+  ids->erase(std::remove_if(ids->begin(), ids->end(),
+                            [&origin_set](IdType id) {
+                              return origin_set.count(id) == 0;
+                            }),
+             ids->end());
+}
+
 Result<std::shared_ptr<VerticesCollection>>
 VerticesCollection::verticesWithLabel(
     const std::string& filter_label,
@@ -386,18 +396,7 @@ VerticesCollection::verticesWithLabel(
           ->filter({filter_label}, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
-
+    IntersectIds(vertices_collection->filtered_ids_, &filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
@@ -446,18 +445,7 @@ VerticesCollection::verticesWithMultipleLabels(
           ->filter(filter_labels, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
-
+    IntersectIds(vertices_collection->filtered_ids_, &filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
@@ -490,17 +478,7 @@ VerticesCollection::verticesWithProperty(
                                    &new_vertices_collection->valid_chunk_)
                           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
+    IntersectIds(vertices_collection->filtered_ids_, &filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
