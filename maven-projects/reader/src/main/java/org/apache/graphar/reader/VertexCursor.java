@@ -26,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.VertexInfo;
-import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
@@ -40,7 +39,7 @@ public final class VertexCursor implements AutoCloseable {
 
     private final VertexInfo vertexInfo;
     private final URI datasetRoot;
-    private final PhysicalReader physicalReader;
+    private final ChunkReaders readers;
     private final List<Segment> segments;
     private final List<PropertySelection> selections;
     private final long endExclusive;
@@ -54,14 +53,14 @@ public final class VertexCursor implements AutoCloseable {
     VertexCursor(
             VertexInfo vertexInfo,
             URI datasetRoot,
-            PhysicalReader physicalReader,
+            ChunkReaders readers,
             List<Segment> segments,
             List<PropertySelection> selections,
             long begin,
             long endExclusive) {
         this.vertexInfo = vertexInfo;
         this.datasetRoot = datasetRoot;
-        this.physicalReader = physicalReader;
+        this.readers = readers;
         this.segments = List.copyOf(segments);
         this.selections = selections;
         this.nextId = begin;
@@ -151,24 +150,25 @@ public final class VertexCursor implements AutoCloseable {
     }
 
     private AlignedRows open(Segment segment) throws IOException {
-        List<URI> uris = new ArrayList<>();
-        List<List<String>> columns = new ArrayList<>();
+        List<ChunkReaders.Chunk> chunks = new ArrayList<>();
         for (int index = 0; index < selections.size(); index++) {
             PropertySelection selection = selections.get(index);
-            uris.add(
-                    DatasetUris.resolve(
-                            datasetRoot,
-                            vertexInfo.getPropertyGroupChunkUri(selection.group, segment.chunk)));
+            List<String> columns = new ArrayList<>();
             if (index == 0) {
-                List<String> leading = new ArrayList<>();
-                leading.add(INDEX_COLUMN);
-                leading.addAll(selection.names);
-                columns.add(leading);
-            } else {
-                columns.add(selection.names);
+                columns.add(INDEX_COLUMN);
             }
+            columns.addAll(selection.names);
+            chunks.add(
+                    new ChunkReaders.Chunk(
+                            DatasetUris.resolve(
+                                    datasetRoot,
+                                    vertexInfo.getPropertyGroupChunkUri(
+                                            selection.group, segment.chunk)),
+                            selection.group.getFileType(),
+                            ChunkSchemas.vertexProperties(selection.group),
+                            columns));
         }
-        return AlignedRows.open(physicalReader, uris, columns, segment.range, reports);
+        return AlignedRows.open(readers, chunks, segment.range, reports);
     }
 
     static final class Segment {

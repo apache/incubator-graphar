@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.type.AdjListType;
-import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
@@ -42,7 +41,7 @@ public final class EdgeCursor implements AutoCloseable {
 
     private final EdgeInfo edgeInfo;
     private final URI datasetRoot;
-    private final PhysicalReader physicalReader;
+    private final ChunkReaders readers;
     private final AdjListType layout;
     private final long chunkSize;
     private final List<Segment> segments;
@@ -58,14 +57,14 @@ public final class EdgeCursor implements AutoCloseable {
     EdgeCursor(
             EdgeInfo edgeInfo,
             URI datasetRoot,
-            PhysicalReader physicalReader,
+            ChunkReaders readers,
             AdjListType layout,
             List<Segment> segments,
             Long alignedVertex,
             List<PropertySelection> selections) {
         this.edgeInfo = edgeInfo;
         this.datasetRoot = datasetRoot;
-        this.physicalReader = physicalReader;
+        this.readers = readers;
         this.layout = layout;
         this.chunkSize = OrderedEdgeLayoutReader.chunkSizeOf(edgeInfo, layout);
         this.segments = List.copyOf(segments);
@@ -165,32 +164,36 @@ public final class EdgeCursor implements AutoCloseable {
     }
 
     private AlignedRows open(Segment segment) throws IOException {
-        List<URI> uris = new ArrayList<>();
-        List<List<String>> columns = new ArrayList<>();
-        uris.add(
-                DatasetUris.resolve(
-                        datasetRoot,
-                        edgeInfo.getAdjacentListChunkUri(
-                                layout, segment.vertexChunk, segment.edgeChunk)));
-        columns.add(
-                alignedVertex == null
-                        ? List.of(SOURCE_COLUMN, DESTINATION_COLUMN)
-                        : List.of(
-                                layout == AdjListType.ordered_by_source
-                                        ? DESTINATION_COLUMN
-                                        : SOURCE_COLUMN));
+        List<ChunkReaders.Chunk> chunks = new ArrayList<>();
+        chunks.add(
+                new ChunkReaders.Chunk(
+                        DatasetUris.resolve(
+                                datasetRoot,
+                                edgeInfo.getAdjacentListChunkUri(
+                                        layout, segment.vertexChunk, segment.edgeChunk)),
+                        edgeInfo.getAdjacentList(layout).getFileType(),
+                        ChunkSchemas.ADJACENCY,
+                        alignedVertex == null
+                                ? List.of(SOURCE_COLUMN, DESTINATION_COLUMN)
+                                : List.of(
+                                        layout == AdjListType.ordered_by_source
+                                                ? DESTINATION_COLUMN
+                                                : SOURCE_COLUMN)));
         for (PropertySelection selection : selections) {
-            uris.add(
-                    DatasetUris.resolve(
-                            datasetRoot,
-                            edgeInfo.getPropertyGroupChunkUri(
-                                    selection.group,
-                                    layout,
-                                    segment.vertexChunk,
-                                    segment.edgeChunk)));
-            columns.add(selection.names);
+            chunks.add(
+                    new ChunkReaders.Chunk(
+                            DatasetUris.resolve(
+                                    datasetRoot,
+                                    edgeInfo.getPropertyGroupChunkUri(
+                                            selection.group,
+                                            layout,
+                                            segment.vertexChunk,
+                                            segment.edgeChunk)),
+                            selection.group.getFileType(),
+                            ChunkSchemas.edgeProperties(selection.group),
+                            selection.names));
         }
-        return AlignedRows.open(physicalReader, uris, columns, segment.range, reports);
+        return AlignedRows.open(readers, chunks, segment.range, reports);
     }
 
     private static long id(Object value, String kind) {
