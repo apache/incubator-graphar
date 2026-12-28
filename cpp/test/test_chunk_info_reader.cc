@@ -90,6 +90,11 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
               test_data_dir + "/ldbc_sample/parquet/vertex/person/id/chunk9");
       // now is end of the chunks
       REQUIRE(reader->next_chunk().IsIndexError());
+      // The failed next_chunk() leaves the reader where it was.
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() ==
+              test_data_dir + "/ldbc_sample/parquet/vertex/person/id/chunk9");
     }
 
     SECTION("Make from graph info and property group") {
@@ -139,6 +144,13 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
                                 "/ldbc_sample/parquet/edge/person_knows_person/"
                                 "ordered_by_source/adj_list/part1/chunk0");
 
+      // Seeks out of range fail and leave the reader where it is.
+      REQUIRE(reader->seek(100000).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
+
       // seek_src & seek_dst
       REQUIRE(reader->seek_src(100).ok());
       maybe_chunk_path = reader->GetChunk();
@@ -154,10 +166,15 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       REQUIRE(chunk_path == test_data_dir +
                                 "/ldbc_sample/parquet/edge/person_knows_person/"
                                 "ordered_by_source/adj_list/part9/chunk0");
+      // The failed next_chunk() leaves the reader where it was.
       REQUIRE(reader->next_chunk().IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
 
       // seek an invalid src id
       REQUIRE(reader->seek_src(1000).IsIndexError());
+      REQUIRE(reader->seek_src(-1).IsIndexError());
       REQUIRE(reader->seek_dst(100).IsInvalid());
     }
 
@@ -215,11 +232,24 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       REQUIRE(chunk_path == test_data_dir +
                                 "/ldbc_sample/parquet/edge/person_knows_person/"
                                 "ordered_by_source/offset/chunk9");
+
+      // test seek the id not in the chunks: it fails and leaves the reader
+      // where it is.
+      REQUIRE(reader->seek(100000).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      chunk_path = maybe_chunk_path.value();
+      REQUIRE(chunk_path == test_data_dir +
+                                "/ldbc_sample/parquet/edge/person_knows_person/"
+                                "ordered_by_source/offset/chunk9");
+
       // now is end of the chunks
       REQUIRE(reader->next_chunk().IsIndexError());
-
-      // test seek the id not in the chunks
-      REQUIRE(reader->seek(100000).IsIndexError());
+      // The failed next_chunk() leaves the reader where it was.
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
     }
 
     SECTION("Make from edge info") {
@@ -259,6 +289,13 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
                                 "/ldbc_sample/parquet/edge/person_knows_person/"
                                 "ordered_by_source/creationDate/part1/chunk0");
 
+      // Seeks out of range fail and leave the reader where it is.
+      REQUIRE(reader->seek(100000).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
+
       // seek_src & seek_dst
       REQUIRE(reader->seek_src(100).ok());
       maybe_chunk_path = reader->GetChunk();
@@ -274,10 +311,15 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       REQUIRE(chunk_path == test_data_dir +
                                 "/ldbc_sample/parquet/edge/person_knows_person/"
                                 "ordered_by_source/creationDate/part9/chunk0");
+      // The failed next_chunk() leaves the reader where it was.
       REQUIRE(reader->next_chunk().IsIndexError());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
 
       // seek an invalid src id
       REQUIRE(reader->seek_src(1000).IsIndexError());
+      REQUIRE(reader->seek_src(-1).IsIndexError());
       REQUIRE(reader->seek_dst(100).IsInvalid());
     }
 
