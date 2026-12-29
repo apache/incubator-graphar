@@ -566,6 +566,32 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     }
     std::cout << std::endl;
     REQUIRE(second_ids == first_ids);
+
+    // The multi-label overload on a filtered collection keeps the order too.
+    auto maybe_multi = VerticesCollection::verticesWithMultipleLabels(
+        {"university"}, universities);
+    REQUIRE(maybe_multi.status().ok());
+    std::vector<IdType> multi_ids;
+    for (auto it = maybe_multi.value()->begin();
+         it != maybe_multi.value()->end(); ++it) {
+      multi_ids.push_back(it.id());
+    }
+    REQUIRE(multi_ids == first_ids);
+
+    // A different predicate on the filtered collection yields a sorted subset.
+    auto predicate = _LessThan(_Property("id"), _Literal<int64_t>(1600));
+    auto maybe_early =
+        VerticesCollection::verticesWithProperty("id", predicate, universities);
+    REQUIRE(maybe_early.status().ok());
+    std::vector<IdType> early_ids;
+    for (auto it = maybe_early.value()->begin();
+         it != maybe_early.value()->end(); ++it) {
+      early_ids.push_back(it.id());
+    }
+    REQUIRE(early_ids.size() == 25);
+    REQUIRE(std::is_sorted(early_ids.begin(), early_ids.end()));
+    REQUIRE(std::includes(first_ids.begin(), first_ids.end(), early_ids.begin(),
+                          early_ids.end()));
   }
 }
 
