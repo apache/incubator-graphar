@@ -371,10 +371,13 @@ Status VertexPropertyArrowChunkReader::next_chunk() {
 
 void VertexPropertyArrowChunkReader::Filter(util::Filter filter) {
   filter_options_.filter = filter;
+  // The cached chunk was read with the previous options.
+  chunk_table_.reset();
 }
 
 void VertexPropertyArrowChunkReader::Select(util::ColumnNames column_names) {
   filter_options_.columns = column_names;
+  chunk_table_.reset();
 }
 
 Result<std::shared_ptr<VertexPropertyArrowChunkReader>>
@@ -1123,10 +1126,13 @@ Status AdjListPropertyArrowChunkReader::seek_chunk_index(
 
 void AdjListPropertyArrowChunkReader::Filter(util::Filter filter) {
   filter_options_.filter = filter;
+  // The cached chunk was read with the previous options.
+  chunk_table_.reset();
 }
 
 void AdjListPropertyArrowChunkReader::Select(util::ColumnNames column_names) {
   filter_options_.columns = column_names;
+  chunk_table_.reset();
 }
 
 Result<std::shared_ptr<AdjListPropertyArrowChunkReader>>
