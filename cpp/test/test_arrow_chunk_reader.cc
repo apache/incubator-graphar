@@ -120,6 +120,10 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->num_rows() == 3);
 
       REQUIRE(reader->next_chunk().IsIndexError());
+      // The failed next_chunk() leaves the reader where it was.
+      result = reader->GetChunk(graphar::GetChunkVersion::V1);
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 3);
     }
 
     SECTION("GetChunkV2") {
@@ -756,7 +760,18 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // A seek out of range fails and leaves the reader where it was.
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      auto table_before_failed_seek = result.value();
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(1 << 30).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() ==
+              table_before_failed_seek->num_rows());
+      REQUIRE(result.value()->Equals(*table_before_failed_seek));
 
       // seek src & dst
       REQUIRE(reader->seek_src(100).ok());
@@ -765,6 +780,7 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 644);
       REQUIRE(!reader->seek_dst(100).ok());
+      REQUIRE(reader->seek_src(-1).IsIndexError());
 
       REQUIRE(reader->seek_src(900).ok());
       result = reader->GetChunk();
@@ -772,7 +788,11 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 4);
 
+      // The failed next_chunk() leaves the reader where it was.
       REQUIRE(reader->next_chunk().IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 4);
     }
 
     SECTION("Make from edge info") {
@@ -797,6 +817,14 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // Invalid positions are rejected and leave the reader where it is.
+      REQUIRE(reader->seek_chunk_index(100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(-1).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, 100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, -1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 644);
     }
   }
 
@@ -954,7 +982,17 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
     array = result.value();
     REQUIRE(array->length() == 4);
     REQUIRE(reader->next_chunk().IsIndexError());
+    // Seeks out of range fail and leave the reader where it is.
     REQUIRE(reader->seek(1024).IsIndexError());
+    REQUIRE(reader->seek(-1).IsIndexError());
+    result = reader->GetChunk();
+    REQUIRE(!result.has_error());
+    REQUIRE(result.value()->length() == 4);
+    // The failed next_chunk() leaves the reader where it was.
+    REQUIRE(reader->next_chunk().IsIndexError());
+    result = reader->GetChunk();
+    REQUIRE(!result.has_error());
+    REQUIRE(result.value()->length() == 4);
   }
 }
 
