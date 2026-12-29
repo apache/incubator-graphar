@@ -613,7 +613,7 @@ Status AdjListArrowChunkReader::seek_src(IdType id) {
                                                        adj_list_type_, id));
     offset = range.first;
   }
-  if (offset / edge_info_->GetChunkSize() >= chunk_num) {
+  if (offset < 0 || offset / edge_info_->GetChunkSize() >= chunk_num) {
     return Status::IndexError(
         "The edge offset ", offset, " of source internal id ", id,
         " is out of range [0,", edge_info_->GetChunkSize() * chunk_num,
@@ -660,7 +660,7 @@ Status AdjListArrowChunkReader::seek_dst(IdType id) {
                                                        adj_list_type_, id));
     offset = range.first;
   }
-  if (offset / edge_info_->GetChunkSize() >= chunk_num) {
+  if (offset < 0 || offset / edge_info_->GetChunkSize() >= chunk_num) {
     return Status::IndexError(
         "The edge offset ", offset, " of destination internal id ", id,
         " is out of range [0,", edge_info_->GetChunkSize() * chunk_num,
