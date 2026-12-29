@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -525,6 +526,67 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     auto maybe_labels = invalid_it.label();
     REQUIRE(maybe_labels.has_error());
     REQUIRE(maybe_labels.error().IsIndexError());
+  }
+
+  SECTION("FilterFilteredCollectionKeepsOrder") {
+    std::string ldbc_path = test_data_dir + "/ldbc/parquet/ldbc.graph.yml";
+    auto maybe_ldbc_graph_info = GraphInfo::Load(ldbc_path);
+    REQUIRE(maybe_ldbc_graph_info.status().ok());
+    auto ldbc_graph_info = maybe_ldbc_graph_info.value();
+
+    auto maybe_universities = VerticesCollection::verticesWithLabel(
+        "university", ldbc_graph_info, "organisation");
+    REQUIRE(maybe_universities.status().ok());
+    auto universities = maybe_universities.value();
+    REQUIRE(universities->size() > 1);
+
+    std::vector<IdType> first_ids;
+    for (auto it = universities->begin(); it != universities->end(); ++it) {
+      first_ids.push_back(it.id());
+    }
+    REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
+
+    // Filter the filtered collection again with the same label: the result
+    // holds the same vertices and keeps the ascending order of the ids.
+    auto maybe_again =
+        VerticesCollection::verticesWithLabel("university", universities);
+    REQUIRE(maybe_again.status().ok());
+    auto again = maybe_again.value();
+    REQUIRE(again->size() == universities->size());
+
+    std::vector<IdType> second_ids;
+    for (auto it = again->begin(); it != again->end(); ++it) {
+      REQUIRE((*it).id() == it.id());
+      REQUIRE(it.hasLabel("university").value());
+      second_ids.push_back(it.id());
+    }
+    REQUIRE(second_ids == first_ids);
+
+    // The multi-label overload on a filtered collection keeps the order too.
+    auto maybe_multi = VerticesCollection::verticesWithMultipleLabels(
+        {"university"}, universities);
+    REQUIRE(maybe_multi.status().ok());
+    std::vector<IdType> multi_ids;
+    for (auto it = maybe_multi.value()->begin();
+         it != maybe_multi.value()->end(); ++it) {
+      multi_ids.push_back(it.id());
+    }
+    REQUIRE(multi_ids == first_ids);
+
+    // A different predicate on the filtered collection yields a sorted subset.
+    auto predicate = _LessThan(_Property("id"), _Literal<int64_t>(1600));
+    auto maybe_early =
+        VerticesCollection::verticesWithProperty("id", predicate, universities);
+    REQUIRE(maybe_early.status().ok());
+    std::vector<IdType> early_ids;
+    for (auto it = maybe_early.value()->begin();
+         it != maybe_early.value()->end(); ++it) {
+      early_ids.push_back(it.id());
+    }
+    REQUIRE(early_ids.size() == 25);
+    REQUIRE(std::is_sorted(early_ids.begin(), early_ids.end()));
+    REQUIRE(std::includes(first_ids.begin(), first_ids.end(), early_ids.begin(),
+                          early_ids.end()));
   }
 }
 

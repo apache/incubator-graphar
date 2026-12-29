@@ -480,6 +480,19 @@ class VerticesCollection {
   }
 
  private:
+  /**
+   * @brief Keep only the ids that also appear in allowed, in place.
+   *
+   * The order of ids is preserved. Both allowed and ids must be sorted in
+   * ascending order and free of duplicates.
+   *
+   * @param allowed The ids of an already filtered collection.
+   * @param ids The ids to be intersected with allowed; updated in place.
+   */
+  static void intersectIds(
+      const std::vector<IdType>& allowed,
+      std::vector<IdType>& ids);  // NOLINT(runtime/references)
+
   std::shared_ptr<VertexInfo> vertex_info_;
   std::string prefix_;
   std::vector<std::string> labels_;
