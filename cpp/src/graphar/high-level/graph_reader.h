@@ -489,8 +489,9 @@ class VerticesCollection {
    * @param allowed The ids of an already filtered collection.
    * @param ids The ids to be intersected with allowed; updated in place.
    */
-  static void intersectIds(const std::vector<IdType>& allowed,
-                           std::vector<IdType>& ids);
+  static void intersectIds(
+      const std::vector<IdType>& allowed,
+      std::vector<IdType>& ids);  // NOLINT(runtime/references)
 
   std::shared_ptr<VertexInfo> vertex_info_;
   std::string prefix_;
