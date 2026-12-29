@@ -560,11 +560,6 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
       REQUIRE(it.hasLabel("university").value());
       second_ids.push_back(it.id());
     }
-    std::cout << "First ids after the second filter:";
-    for (size_t i = 0; i < second_ids.size() && i < 10; ++i) {
-      std::cout << ' ' << second_ids[i];
-    }
-    std::cout << std::endl;
     REQUIRE(second_ids == first_ids);
 
     // The multi-label overload on a filtered collection keeps the order too.
