@@ -153,17 +153,27 @@ TEST_CASE("TestReadFileToValueRejectsTruncatedFile") {
 }
 
 TEST_CASE("TestPathToDirectory") {
-  SECTION("S3 URI without a query string") {
-    REQUIRE(util::PathToDirectory("s3://bucket/ldbc/ldbc.graph.yml") ==
-            "s3://bucket/ldbc/");
-    REQUIRE(util::PathToDirectory("s3://bucket/ldbc.graph.yml") ==
-            "s3://bucket/");
-  }
+  for (const std::string& scheme : {"s3", "s3a", "s3n"}) {
+    const std::string root = scheme + "://bucket";
+    DYNAMIC_SECTION(scheme << " URI without a query string") {
+      REQUIRE(util::PathToDirectory(root + "/ldbc/ldbc.graph.yml") ==
+              root + "/ldbc/");
+      REQUIRE(util::PathToDirectory(root + "/ldbc.graph.yml") == root + "/");
+      REQUIRE(util::PathToDirectory(root) == root);
+    }
 
-  SECTION("S3 URI with a query string") {
-    REQUIRE(util::PathToDirectory("s3://bucket/ldbc/ldbc.graph.yml"
-                                  "?endpoint_override=host/path") ==
-            "s3://bucket/ldbc/?endpoint_override=host/path");
+    DYNAMIC_SECTION(scheme << " URI with a query string") {
+      REQUIRE(util::PathToDirectory(root + "/ldbc/ldbc.graph.yml"
+                                           "?endpoint_override=host/path") ==
+              root + "/ldbc/?endpoint_override=host/path");
+      REQUIRE(util::PathToDirectory(root + "/g/graph.yml?endpoint_override=") ==
+              root + "/g/?endpoint_override=");
+      REQUIRE(util::PathToDirectory(root + "/graph.yml"
+                                           "?region=us-east-1&scheme=http") ==
+              root + "/?region=us-east-1&scheme=http");
+      REQUIRE(util::PathToDirectory(root + "?region=us-east-1") ==
+              root + "?region=us-east-1");
+    }
   }
 
   SECTION("Paths without a scheme") {

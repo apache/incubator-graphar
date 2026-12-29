@@ -178,6 +178,7 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
     : vertex_info_(std::move(vertex_info)),
       property_group_(std::move(property_group)),
       property_names_(std::move(property_names)),
+      uri_(prefix),
       chunk_index_(0),
       seek_id_(0),
       schema_(nullptr),
@@ -188,9 +189,9 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
                             vertex_info->GetPathPrefix(property_group));
   std::string base_dir = prefix_ + pg_path_prefix;
   GAR_ASSIGN_OR_RAISE_ERROR(chunk_num_,
-                            util::GetVertexChunkNum(prefix_, vertex_info));
+                            util::GetVertexChunkNum(uri_, vertex_info));
   GAR_ASSIGN_OR_RAISE_ERROR(vertex_num_,
-                            util::GetVertexNum(prefix_, vertex_info_));
+                            util::GetVertexNum(uri_, vertex_info_));
   GAR_ASSIGN_OR_RAISE_ERROR(schema_,
                             PropertyGroupToSchema(property_group_, true));
 }
@@ -201,6 +202,7 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
     const std::vector<std::string>& labels, const std::string& prefix,
     util::FilterOptions options)
     : vertex_info_(std::move(vertex_info)),
+      uri_(prefix),
       labels_(labels),
       chunk_index_(0),
       seek_id_(0),
@@ -212,9 +214,9 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
   std::string base_dir = prefix_ + vertex_info_->GetPrefix() + "labels/chunk" +
                          std::to_string(chunk_index_);
   GAR_ASSIGN_OR_RAISE_ERROR(chunk_num_,
-                            util::GetVertexChunkNum(prefix_, vertex_info));
+                            util::GetVertexChunkNum(uri_, vertex_info));
   GAR_ASSIGN_OR_RAISE_ERROR(vertex_num_,
-                            util::GetVertexNum(prefix_, vertex_info_));
+                            util::GetVertexNum(uri_, vertex_info_));
   GAR_ASSIGN_OR_RAISE_ERROR(schema_, LabelToSchema(labels));
 }
 
@@ -533,6 +535,7 @@ AdjListArrowChunkReader::AdjListArrowChunkReader(
     : edge_info_(edge_info),
       adj_list_type_(adj_list_type),
       prefix_(prefix),
+      uri_(prefix),
       vertex_chunk_index_(0),
       chunk_index_(0),
       seek_offset_(0),
@@ -544,7 +547,7 @@ AdjListArrowChunkReader::AdjListArrowChunkReader(
   base_dir_ = prefix_ + adj_list_path_prefix;
   GAR_ASSIGN_OR_RAISE_ERROR(
       vertex_chunk_num_,
-      util::GetVertexChunkNum(prefix_, edge_info_, adj_list_type_));
+      util::GetVertexChunkNum(uri_, edge_info_, adj_list_type_));
 }
 
 AdjListArrowChunkReader::AdjListArrowChunkReader(
@@ -552,6 +555,7 @@ AdjListArrowChunkReader::AdjListArrowChunkReader(
     : edge_info_(other.edge_info_),
       adj_list_type_(other.adj_list_type_),
       prefix_(other.prefix_),
+      uri_(other.uri_),
       vertex_chunk_index_(other.vertex_chunk_index_),
       chunk_index_(other.chunk_index_),
       seek_offset_(other.seek_offset_),
@@ -566,6 +570,8 @@ AdjListArrowChunkReader& AdjListArrowChunkReader::operator=(
   if (this != &other) {
     edge_info_ = other.edge_info_;
     adj_list_type_ = other.adj_list_type_;
+    prefix_ = other.prefix_;
+    uri_ = other.uri_;
     vertex_chunk_index_ = other.vertex_chunk_index_;
     chunk_index_ = other.chunk_index_;
     seek_offset_ = other.seek_offset_;
@@ -603,9 +609,8 @@ Status AdjListArrowChunkReader::seek_src(IdType id) {
   if (adj_list_type_ == AdjListType::unordered_by_source) {
     return seek(0);  // start from first chunk
   } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
+    GAR_ASSIGN_OR_RAISE(auto range, util::GetAdjListOffsetOfVertex(
+                                        edge_info_, uri_, adj_list_type_, id));
     return seek(range.first);
   }
   return Status::OK();
@@ -636,9 +641,8 @@ Status AdjListArrowChunkReader::seek_dst(IdType id) {
   if (adj_list_type_ == AdjListType::unordered_by_dest) {
     return seek(0);  // start from the first chunk
   } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
+    GAR_ASSIGN_OR_RAISE(auto range, util::GetAdjListOffsetOfVertex(
+                                        edge_info_, uri_, adj_list_type_, id));
     return seek(range.first);
   }
 }
@@ -667,7 +671,7 @@ Result<std::shared_ptr<arrow::Table>> AdjListArrowChunkReader::GetChunk() {
   if (chunk_table_ == nullptr) {
     // check if the edge num of the current vertex chunk is 0
     GAR_ASSIGN_OR_RAISE(auto edge_num,
-                        util::GetEdgeNum(prefix_, edge_info_, adj_list_type_,
+                        util::GetEdgeNum(uri_, edge_info_, adj_list_type_,
                                          vertex_chunk_index_));
     if (edge_num == 0) {
       return nullptr;
@@ -733,7 +737,7 @@ Result<IdType> AdjListArrowChunkReader::GetRowNumOfChunk() {
 
 Result<std::vector<std::vector<IdType>>> AdjListArrowChunkReader::GetNeighbors(
     const std::vector<IdType>& ids) const noexcept {
-  return util::GetVertexNeighbors(edge_info_, prefix_, adj_list_type_, ids);
+  return util::GetVertexNeighbors(edge_info_, uri_, adj_list_type_, ids);
 }
 
 Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
@@ -762,7 +766,7 @@ Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
 
 Status AdjListArrowChunkReader::initOrUpdateEdgeChunkNum() {
   GAR_ASSIGN_OR_RAISE(chunk_num_,
-                      util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
+                      util::GetEdgeChunkNum(uri_, edge_info_, adj_list_type_,
                                             vertex_chunk_index_));
   return Status::OK();
 }
@@ -773,6 +777,7 @@ AdjListOffsetArrowChunkReader::AdjListOffsetArrowChunkReader(
     : edge_info_(std::move(edge_info)),
       adj_list_type_(adj_list_type),
       prefix_(prefix),
+      uri_(prefix),
       chunk_index_(0),
       seek_id_(0),
       chunk_table_(nullptr) {
@@ -785,7 +790,7 @@ AdjListOffsetArrowChunkReader::AdjListOffsetArrowChunkReader(
       adj_list_type == AdjListType::ordered_by_dest) {
     GAR_ASSIGN_OR_RAISE_ERROR(
         vertex_chunk_num_,
-        util::GetVertexChunkNum(prefix_, edge_info_, adj_list_type_));
+        util::GetVertexChunkNum(uri_, edge_info_, adj_list_type_));
     vertex_chunk_size_ = adj_list_type == AdjListType::ordered_by_source
                              ? edge_info_->GetSrcChunkSize()
                              : edge_info_->GetDstChunkSize();
@@ -860,8 +865,7 @@ Result<IdType> AdjListOffsetArrowChunkReader::GetDegree(
 
 Result<std::vector<IdType>> AdjListOffsetArrowChunkReader::GetDegrees(
     IdType begin, IdType end) const noexcept {
-  return util::GetVertexDegrees(edge_info_, prefix_, adj_list_type_, begin,
-                                end);
+  return util::GetVertexDegrees(edge_info_, uri_, adj_list_type_, begin, end);
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {
@@ -913,6 +917,7 @@ AdjListPropertyArrowChunkReader::AdjListPropertyArrowChunkReader(
       property_group_(std::move(property_group)),
       adj_list_type_(adj_list_type),
       prefix_(prefix),
+      uri_(prefix),
       vertex_chunk_index_(0),
       chunk_index_(0),
       seek_offset_(0),
@@ -927,7 +932,7 @@ AdjListPropertyArrowChunkReader::AdjListPropertyArrowChunkReader(
   base_dir_ = prefix_ + pg_path_prefix;
   GAR_ASSIGN_OR_RAISE_ERROR(
       vertex_chunk_num_,
-      util::GetVertexChunkNum(prefix_, edge_info_, adj_list_type_));
+      util::GetVertexChunkNum(uri_, edge_info_, adj_list_type_));
   GAR_ASSIGN_OR_RAISE_ERROR(schema_,
                             PropertyGroupToSchema(property_group, false));
 }
@@ -938,6 +943,7 @@ AdjListPropertyArrowChunkReader::AdjListPropertyArrowChunkReader(
       property_group_(other.property_group_),
       adj_list_type_(other.adj_list_type_),
       prefix_(other.prefix_),
+      uri_(other.uri_),
       vertex_chunk_index_(other.vertex_chunk_index_),
       chunk_index_(other.chunk_index_),
       seek_offset_(other.seek_offset_),
@@ -956,6 +962,7 @@ AdjListPropertyArrowChunkReader& AdjListPropertyArrowChunkReader::operator=(
     property_group_ = other.property_group_;
     adj_list_type_ = other.adj_list_type_;
     prefix_ = other.prefix_;
+    uri_ = other.uri_;
     vertex_chunk_index_ = other.vertex_chunk_index_;
     chunk_index_ = other.chunk_index_;
     seek_offset_ = other.seek_offset_;
@@ -994,9 +1001,8 @@ Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
   if (adj_list_type_ == AdjListType::unordered_by_source) {
     return seek(0);  // start from first chunk
   } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
+    GAR_ASSIGN_OR_RAISE(auto range, util::GetAdjListOffsetOfVertex(
+                                        edge_info_, uri_, adj_list_type_, id));
     return seek(range.first);
   }
   return Status::OK();
@@ -1026,9 +1032,8 @@ Status AdjListPropertyArrowChunkReader::seek_dst(IdType id) {
   if (adj_list_type_ == AdjListType::unordered_by_dest) {
     return seek(0);  // start from the first chunk
   } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
+    GAR_ASSIGN_OR_RAISE(auto range, util::GetAdjListOffsetOfVertex(
+                                        edge_info_, uri_, adj_list_type_, id));
     return seek(range.first);
   }
 }
@@ -1059,7 +1064,7 @@ AdjListPropertyArrowChunkReader::GetChunk() {
   if (chunk_table_ == nullptr) {
     // check if the edge num of the current vertex chunk is 0
     GAR_ASSIGN_OR_RAISE(auto edge_num,
-                        util::GetEdgeNum(prefix_, edge_info_, adj_list_type_,
+                        util::GetEdgeNum(uri_, edge_info_, adj_list_type_,
                                          vertex_chunk_index_));
     if (edge_num == 0) {
       return nullptr;
@@ -1182,7 +1187,7 @@ AdjListPropertyArrowChunkReader::Make(
 
 Status AdjListPropertyArrowChunkReader::initOrUpdateEdgeChunkNum() {
   GAR_ASSIGN_OR_RAISE(chunk_num_,
-                      util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
+                      util::GetEdgeChunkNum(uri_, edge_info_, adj_list_type_,
                                             vertex_chunk_index_));
   return Status::OK();
 }

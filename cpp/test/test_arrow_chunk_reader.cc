@@ -843,6 +843,21 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(reader->next_chunk().IsIndexError());
     }
 
+    SECTION("ordered_by_dest") {
+      auto dst_reader = AdjListPropertyArrowChunkReader::Make(
+                            graph_info, src_type, edge_type, dst_type,
+                            edge_property_name, AdjListType::ordered_by_dest)
+                            .value();
+      auto range = util::GetAdjListOffsetOfVertex(
+          edge_info, graph_info->GetPrefix(), AdjListType::ordered_by_dest, 50);
+      REQUIRE(range.status().ok());
+      REQUIRE(range.value().first > 0);
+      REQUIRE(dst_reader->seek_dst(50).ok());
+      auto table = dst_reader->GetChunk().value();
+      REQUIRE(table != nullptr);
+      REQUIRE(table->num_rows() == 688 - range.value().first);
+    }
+
     SECTION("PropertyPushDown") {
       // construct pushdown options
       auto expr1 = _LessThan(_Literal("2012-06-02T04:30:44.526+0000"),

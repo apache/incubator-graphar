@@ -373,16 +373,23 @@ Result<std::shared_ptr<FileSystem>> FileSystemFromUriOrPath(
     return std::make_shared<FileSystem>(arrow_fs);
   }
 
-  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
-      auto arrow_fs, arrow::fs::FileSystemFromUriOrPath(uri_string));
   auto uri = uri::parse_uri(uri_string);
   if (uri.error != uri::Error::None) {
     return Status::Invalid("Failed to parse URI: ", uri_string);
   }
+  // Arrow only registers the "s3" scheme, so rewrite the Hadoop-style aliases
+  // before handing the URI to Arrow.
+  std::string arrow_uri = uri_string;
+  if (uri.scheme == "s3a" || uri.scheme == "s3n") {
+    arrow_uri = "s3://" + uri_string.substr(uri.scheme.size() + 3);
+  }
+  GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
+      auto arrow_fs, arrow::fs::FileSystemFromUriOrPath(arrow_uri));
   if (out_path != nullptr) {
     if (uri.scheme == "file" || uri.scheme == "hdfs" || uri.scheme.empty()) {
       *out_path = uri.path;
-    } else if (uri.scheme == "s3" || uri.scheme == "gs") {
+    } else if (uri.scheme == "s3" || uri.scheme == "s3a" ||
+               uri.scheme == "s3n" || uri.scheme == "gs") {
       // bucket name is the host, path is the path
       *out_path = uri.authority.host + uri.path;
     } else {
@@ -393,29 +400,23 @@ Result<std::shared_ptr<FileSystem>> FileSystemFromUriOrPath(
   return std::make_shared<FileSystem>(arrow_fs);
 }
 
-// arrow::fs::InitializeS3 and arrow::fs::FinalizeS3 need arrow_version >= 15
 Status InitializeS3() {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
 #if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
+#if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
   auto options = arrow::fs::S3GlobalOptions::Defaults();
-#endif
 #else
+  // S3GlobalOptions::Defaults() is not available before Arrow 15.
   arrow::fs::S3GlobalOptions options;
   options.log_level = arrow::fs::S3LogLevel::Fatal;
 #endif
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
-#if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
   RETURN_NOT_ARROW_OK(arrow::fs::InitializeS3(options));
-#endif
 #endif
   return Status::OK();
 }
 
 Status FinalizeS3() {
-#if defined(ARROW_VERSION) && ARROW_VERSION >= 15000000
 #if defined(ARROW_S3) && !defined(GRAPHAR_ARROW_S3_DISABLED)
   RETURN_NOT_ARROW_OK(arrow::fs::FinalizeS3());
-#endif
 #endif
   return Status::OK();
 }

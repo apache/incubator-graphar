@@ -273,8 +273,9 @@ Result<std::shared_ptr<arrow::Array>> GetFirstValueAsArray(
 /**
  * @brief Return the directory part of a path, with the trailing slash.
  *
- * The query string of an S3 URI, such as "?endpoint_override=host", is kept
- * after the directory. A path without a slash is returned unchanged.
+ * The query string of an S3 URI (s3://, s3a:// or s3n://), such as
+ * "?endpoint_override=host", is kept after the directory. A path without a
+ * slash is returned unchanged.
  */
 std::string PathToDirectory(const std::string& path);
 
