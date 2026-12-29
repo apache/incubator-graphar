@@ -26,7 +26,11 @@
 
 namespace graphar {
 
-/** The chunk info reader for vertex property group. */
+/**
+ * The chunk info reader for vertex property group.
+ *
+ * Failed seek/next_chunk calls leave the current chunk position unchanged.
+ */
 class VertexPropertyChunkInfoReader {
  public:
   ~VertexPropertyChunkInfoReader() {}
@@ -114,7 +118,12 @@ class VertexPropertyChunkInfoReader {
   IdType vertex_num_;
 };
 
-/** The chunk info reader for adj list topology chunk. */
+/**
+ * The chunk info reader for adj list topology chunk.
+ *
+ * Failed seek/seek_src/seek_dst/next_chunk calls leave the current chunk
+ * position unchanged.
+ */
 class AdjListChunkInfoReader {
  public:
   ~AdjListChunkInfoReader() {}
@@ -201,6 +210,11 @@ class AdjListChunkInfoReader {
   std::shared_ptr<FileSystem> fs_;
 };
 
+/**
+ * The chunk info reader for adj list offset chunk.
+ *
+ * Failed seek/next_chunk calls leave the current chunk position unchanged.
+ */
 class AdjListOffsetChunkInfoReader {
  public:
   ~AdjListOffsetChunkInfoReader() {}
@@ -275,6 +289,9 @@ class AdjListOffsetChunkInfoReader {
 
 /**
  * The chunk info reader for edge property group chunk.
+ *
+ * Failed seek/seek_src/seek_dst/next_chunk calls leave the current chunk
+ * position unchanged.
  */
 class AdjListPropertyChunkInfoReader {
  public:

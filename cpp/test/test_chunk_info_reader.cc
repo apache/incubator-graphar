@@ -176,6 +176,9 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       REQUIRE(reader->seek_src(1000).IsIndexError());
       REQUIRE(reader->seek_src(-1).IsIndexError());
       REQUIRE(reader->seek_dst(100).IsInvalid());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
     }
 
     SECTION("Make from edge info") {
@@ -194,6 +197,9 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       // seek an invalid dst id
       REQUIRE(dst_reader->seek_dst(1000).IsIndexError());
       REQUIRE(dst_reader->seek_src(100).IsInvalid());
+      maybe_chunk_path = dst_reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
     }
   }
 
@@ -321,6 +327,9 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       REQUIRE(reader->seek_src(1000).IsIndexError());
       REQUIRE(reader->seek_src(-1).IsIndexError());
       REQUIRE(reader->seek_dst(100).IsInvalid());
+      maybe_chunk_path = reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
     }
 
     SECTION("Make from graph info and property group") {
@@ -341,6 +350,9 @@ TEST_CASE_METHOD(GlobalFixture, "ChunkInfoReader") {
       // seek an invalid dst id
       REQUIRE(dst_reader->seek_dst(1000).IsIndexError());
       REQUIRE(dst_reader->seek_src(100).IsInvalid());
+      maybe_chunk_path = dst_reader->GetChunk();
+      REQUIRE(maybe_chunk_path.status().ok());
+      REQUIRE(maybe_chunk_path.value() == chunk_path);
     }
 
     SECTION("Make from vertex info and property group") {
