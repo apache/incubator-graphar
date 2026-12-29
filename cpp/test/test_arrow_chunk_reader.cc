@@ -845,6 +845,10 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->num_rows() == 644);
       REQUIRE(!reader->seek_dst(100).ok());
       REQUIRE(reader->seek_src(-1).IsIndexError());
+      REQUIRE(reader->seek_src(1000).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->Equals(*table));
 
       REQUIRE(reader->seek_src(900).ok());
       result = reader->GetChunk();
@@ -951,7 +955,7 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(reader->seek_chunk_index(1, -1).IsIndexError());
       result = reader->GetChunk();
       REQUIRE(!result.has_error());
-      REQUIRE(result.value()->num_rows() == 644);
+      REQUIRE(result.value()->Equals(*table));
     }
   }
 
