@@ -33,10 +33,12 @@
 #include <stdexcept>
 #include <string>
 #include <thread>  // NOLINT
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "arrow/api.h"
+#include "arrow/util/config.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include "./util.h"
@@ -209,6 +211,10 @@ class MiniS3Server {
 
   int port() const { return port_; }
 
+  void AddFile(const std::string& key, std::string content) {
+    files_[key] = std::move(content);
+  }
+
  private:
   void Loop() {
     while (!stop_.load()) {
@@ -308,8 +314,21 @@ class MiniS3Server {
       key = relative;
     }
 
-    std::ifstream file(root_ + "/" + key, std::ios::binary);
-    if (key.empty() || !file.good()) {
+    std::string data;
+    bool found = false;
+    auto it = files_.find(key);
+    if (it != files_.end()) {
+      data = it->second;
+      found = true;
+    } else if (!key.empty()) {
+      std::ifstream file(root_ + "/" + key, std::ios::binary);
+      if (file.good()) {
+        data.assign((std::istreambuf_iterator<char>(file)),
+                    std::istreambuf_iterator<char>());
+        found = true;
+      }
+    }
+    if (!found) {
       std::string body =
           "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
           "<Error><Code>NoSuchKey</Code><Message>The specified key does not "
@@ -319,8 +338,6 @@ class MiniS3Server {
                    "");
       return;
     }
-    std::string data((std::istreambuf_iterator<char>(file)),
-                     std::istreambuf_iterator<char>());
 
     size_t start = 0;
     size_t end = data.size() == 0 ? 0 : data.size() - 1;
@@ -341,6 +358,7 @@ class MiniS3Server {
 
   std::string root_;
   std::string bucket_;
+  std::unordered_map<std::string, std::string> files_;
   int listen_fd_ = -1;
   int port_ = 0;
   std::atomic<bool> stop_{false};
@@ -376,24 +394,70 @@ std::string S3Prefix(const std::string& scheme, int port) {
 }  // namespace
 
 TEST_CASE_METHOD(GlobalFixture, "ReadChunksFromS3") {
+#if !defined(ARROW_S3) || defined(GRAPHAR_ARROW_S3_DISABLED)
+  SKIP("S3 support is not available in this build");
+#else
   S3InitializationGuard s3_guard;
-  if (!s3_guard.initialized()) {
-    SKIP("S3 could not be initialized");
-  }
-  std::string probe_path;
-  auto probe = FileSystemFromUriOrPath(
-      "s3://probe/?endpoint_override=127.0.0.1:1&scheme=http"
-      "&region=us-east-1",
-      &probe_path);
-  if (!probe.status().ok()) {
-    SKIP("S3 filesystem is not available: " + probe.status().message());
-  }
+  REQUIRE(s3_guard.initialized());
 
   MiniS3Server server(test_data_dir + "/ldbc_sample/parquet", "graphar-test");
   std::string s3_prefix = S3Prefix("s3", server.port());
   std::string s3a_prefix = S3Prefix("s3a", server.port());
   std::string s3n_prefix = S3Prefix("s3n", server.port());
   std::string local_prefix = test_data_dir + "/ldbc_sample/parquet/";
+
+  for (const std::string& scheme : {"s3", "s3a", "s3n"}) {
+    server.AddFile(
+        "ldbc_sample_" + scheme + "_explicit.graph.yml",
+        "name: ldbc_sample\nprefix: " + S3Prefix(scheme, server.port()) +
+            "\nvertices:\n  - person.vertex.yml\nedges:\n"
+            "  - person_knows_person.edge.yml\nversion: gar/v1\n");
+  }
+
+  // Load the graph metadata from S3. Without an explicit prefix in the YAML,
+  // GraphInfo uses PathToDirectory of the YAML URI as its prefix; verify the
+  // query parameters survive for every S3 scheme and that chunks can be read
+  // through the resulting GraphInfo.
+  for (const std::string& scheme : {"s3", "s3a", "s3n"}) {
+    const std::string query =
+        "endpoint_override=127.0.0.1:" + std::to_string(server.port()) +
+        "&scheme=http&region=us-east-1";
+    const std::vector<std::string> yaml_names = {
+        "ldbc_sample.graph.yml",
+        "ldbc_sample_" + scheme + "_explicit.graph.yml"};
+    for (const std::string& yaml_name : yaml_names) {
+      const std::string yaml_uri =
+          scheme + "://graphar-test/" + yaml_name + "?" + query;
+      auto maybe_info = GraphInfo::Load(yaml_uri);
+      INFO("Loading " << yaml_uri << ": " << maybe_info.status().message());
+      REQUIRE(maybe_info.status().ok());
+      auto info = maybe_info.value();
+      REQUIRE(info->GetPrefix() == S3Prefix(scheme, server.port()));
+
+      auto s3_vertex_info = info->GetVertexInfo("person");
+      REQUIRE(s3_vertex_info != nullptr);
+      auto v_pg = s3_vertex_info->GetPropertyGroup("id");
+      REQUIRE(v_pg != nullptr);
+      auto maybe_v_reader = VertexPropertyArrowChunkReader::Make(
+          s3_vertex_info, v_pg, info->GetPrefix());
+      REQUIRE(maybe_v_reader.status().ok());
+      auto v_reader = maybe_v_reader.value();
+      REQUIRE(v_reader->GetChunkNum() == 10);
+      auto v_chunk = v_reader->GetChunk(GetChunkVersion::V1);
+      REQUIRE(!v_chunk.has_error());
+      REQUIRE(v_chunk.value()->num_rows() == 100);
+
+      auto s3_edge_info = info->GetEdgeInfo("person", "knows", "person");
+      REQUIRE(s3_edge_info != nullptr);
+      auto maybe_e_reader = AdjListArrowChunkReader::Make(
+          s3_edge_info, AdjListType::ordered_by_source, info->GetPrefix());
+      REQUIRE(maybe_e_reader.status().ok());
+      auto e_reader = maybe_e_reader.value();
+      auto e_chunk = e_reader->GetChunk();
+      REQUIRE(!e_chunk.has_error());
+      REQUIRE(e_chunk.value()->num_rows() == 667);
+    }
+  }
 
   auto maybe_graph_info = GraphInfo::Load(
       test_data_dir + "/ldbc_sample/parquet/ldbc_sample.graph.yml");
@@ -492,7 +556,24 @@ TEST_CASE_METHOD(GlobalFixture, "ReadChunksFromS3") {
     result = reader->GetChunk();
     REQUIRE(!result.has_error());
     REQUIRE(result.value()->num_rows() == 644);
+
+    AdjListPropertyArrowChunkReader copy(*reader);
+    REQUIRE(copy.seek_src(900).ok());
+    auto copy_chunk = copy.GetChunk();
+    REQUIRE(!copy_chunk.has_error());
+    REQUIRE(copy_chunk.value()->num_rows() == 4);
+
+    auto assigned_reader =
+        AdjListPropertyArrowChunkReader::Make(
+            edge_info, e_pg, AdjListType::ordered_by_source, local_prefix)
+            .value();
+    *assigned_reader = *reader;
+    REQUIRE(assigned_reader->seek_src(900).ok());
+    auto assigned_chunk = assigned_reader->GetChunk();
+    REQUIRE(!assigned_chunk.has_error());
+    REQUIRE(assigned_chunk.value()->num_rows() == 4);
   }
+#endif
 }
 
 }  // namespace graphar

@@ -169,8 +169,11 @@ std::string ValueGetter<std::string>::Value(const void* data, int64_t offset) {
 std::string PathToDirectory(const std::string& path) {
   std::string location = path;
   std::string query;
-  if (path.rfind("s3://", 0) == 0) {
-    const size_t query_idx = path.find_last_of('?');
+  const bool is_s3_uri = path.rfind("s3://", 0) == 0 ||
+                         path.rfind("s3a://", 0) == 0 ||
+                         path.rfind("s3n://", 0) == 0;
+  if (is_s3_uri) {
+    const size_t query_idx = path.find('?');
     if (query_idx != std::string::npos) {
       location = path.substr(0, query_idx);
       query = path.substr(query_idx);
@@ -178,6 +181,10 @@ std::string PathToDirectory(const std::string& path) {
   }
   const size_t last_slash_idx = location.rfind('/');
   if (last_slash_idx == std::string::npos) {
+    return path;
+  }
+  const size_t scheme_sep = location.find("://");
+  if (scheme_sep != std::string::npos && last_slash_idx < scheme_sep + 3) {
     return path;
   }
   return location.substr(0, last_slash_idx + 1) + query;
