@@ -375,20 +375,20 @@ VerticesCollection::verticesWithLabelbyAcero(
 }
 
 void VerticesCollection::intersectIds(const std::vector<IdType>& allowed,
-                                      std::vector<IdType>* ids) {
+                                      std::vector<IdType>& ids) {
   size_t i = 0, j = 0, out = 0;
-  while (i < ids->size() && j < allowed.size()) {
-    if ((*ids)[i] == allowed[j]) {
-      (*ids)[out++] = (*ids)[i];
+  while (i < ids.size() && j < allowed.size()) {
+    if (ids[i] == allowed[j]) {
+      ids[out++] = ids[i];
       ++i;
       ++j;
-    } else if ((*ids)[i] < allowed[j]) {
+    } else if (ids[i] < allowed[j]) {
       ++i;
     } else {
       ++j;
     }
   }
-  ids->resize(out);
+  ids.resize(out);
 }
 
 Result<std::shared_ptr<VerticesCollection>>
@@ -402,7 +402,7 @@ VerticesCollection::verticesWithLabel(
           ->filter({filter_label}, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    intersectIds(vertices_collection->filtered_ids_, &filtered_ids);
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
@@ -451,7 +451,7 @@ VerticesCollection::verticesWithMultipleLabels(
           ->filter(filter_labels, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    intersectIds(vertices_collection->filtered_ids_, &filtered_ids);
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
@@ -484,7 +484,7 @@ VerticesCollection::verticesWithProperty(
                                    &new_vertices_collection->valid_chunk_)
                           .value();
   if (vertices_collection->is_filtered_) {
-    intersectIds(vertices_collection->filtered_ids_, &filtered_ids);
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
     new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
