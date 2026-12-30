@@ -284,6 +284,62 @@ TEST_CASE_METHOD(GlobalFixture, "Test_vertices_builder") {
   }
 }
 
+TEST_CASE_METHOD(GlobalFixture, "test_vertices_builder_out_of_order_property") {
+  std::cout << "Test vertices builder out-of-order property column"
+            << std::endl;
+
+  std::string vertex_meta_file =
+      test_data_dir + "/ldbc_sample/parquet/person.vertex.yml";
+  auto vertex_meta = Yaml::LoadFile(vertex_meta_file).value();
+  auto vertex_info = VertexInfo::Load(vertex_meta).value();
+
+  auto maybe_builder =
+      builder::VerticesBuilder::Make(vertex_info, "/tmp/out-of-order/", 0);
+  REQUIRE(!maybe_builder.has_error());
+  auto builder = maybe_builder.value();
+
+  // insert vertex with id 1 first, then vertex with id 0 (out of order)
+  builder::Vertex v1;
+  REQUIRE(builder->AddVertex(v1, 1).ok());
+  builder::Vertex v0;
+  REQUIRE(builder->AddVertex(v0, 0).ok());
+
+  // batch-add a numeric property (reusing the int64 "id" column as a stand-in
+  // for "score") in insertion order: values[0] -> first inserted vertex (id 1),
+  // values[1] -> second inserted vertex (id 0).
+  std::vector<std::any> values = {int64_t{101}, int64_t{100}};
+  REQUIRE(builder->AddPropertyColumn("id", values).ok());
+
+  REQUIRE(builder->Dump().ok());
+
+  // read back the dumped "id" property chunk
+  auto parquet_file = "/tmp/out-of-order/vertex/person/id/chunk0";
+  std::unique_ptr<parquet::arrow::FileReader> reader;
+  REQUIRE(graphar::util::OpenParquetArrowReader(
+              parquet_file, arrow::default_memory_pool(), &reader)
+              .ok());
+  auto maybe_table = ReadParquetTable(reader.get());
+  REQUIRE(maybe_table.ok());
+  auto table = maybe_table.ValueOrDie();
+
+  auto index_col = table->GetColumnByName("_graphArVertexIndex");
+  REQUIRE(index_col != nullptr);
+  auto index_array =
+      std::static_pointer_cast<arrow::Int64Array>(index_col->chunk(0));
+  REQUIRE(index_array->length() == 2);
+  REQUIRE(index_array->Value(0) == 0);
+  REQUIRE(index_array->Value(1) == 1);
+
+  auto id_col = table->GetColumnByName("id");
+  REQUIRE(id_col != nullptr);
+  auto id_array = std::static_pointer_cast<arrow::Int64Array>(id_col->chunk(0));
+  REQUIRE(id_array->length() == 2);
+  // the property must follow the vertex id, not the out-of-order insertion:
+  // id 0 -> 100, id 1 -> 101
+  REQUIRE(id_array->Value(0) == 100);
+  REQUIRE(id_array->Value(1) == 101);
+}
+
 TEST_CASE_METHOD(GlobalFixture, "test_edges_builder") {
   std::cout << "Test edge builder" << std::endl;
   // construct edge builder

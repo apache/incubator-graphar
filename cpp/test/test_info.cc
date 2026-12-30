@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -615,6 +617,111 @@ version: gar/v1
     auto remove_info2 = remove_info->RemovePropertyGroup(pg2);
     REQUIRE(!remove_info2.status().ok());
   }
+}
+
+TEST_CASE("Resolve graph data prefix") {
+  const std::string yaml = "name: sample\n";
+  auto root = std::filesystem::current_path().generic_string();
+  const std::string directory = root + "/graph/metadata";
+  auto check = [&](const std::string& prefix, const std::string& expected) {
+    CAPTURE(prefix);
+    auto graph = GraphInfo::Load(yaml + "prefix: " + prefix + "\n", directory);
+    REQUIRE(graph.status().ok());
+    REQUIRE(graph.value()->GetPrefix() == expected);
+  };
+  check("./", directory + "/");
+  check("data", directory + "/data/");
+  check("s3a/some/bucket", directory + "/s3a/some/bucket/");
+  check("./s3a:some/bucket", directory + "/s3a:some/bucket/");
+  check("./data/", directory + "/data/");
+  check("../data/", root + "/graph/data/");
+  check("/other/data", "/other/data/");
+  check("s3://bucket/data?region=us-east-1",
+        "s3://bucket/data/?region=us-east-1");
+  auto graph = GraphInfo::Load(yaml, "file://" + root + "/graph");
+  REQUIRE(graph.status().ok());
+  REQUIRE(graph.value()->GetPrefix() == "file://" + root + "/graph/");
+  graph =
+      GraphInfo::Load(yaml + "prefix: ../data", "file://" + root + "/graph/");
+  REQUIRE(graph.status().ok());
+  REQUIRE(graph.value()->GetPrefix() == "file://" + root + "/data/");
+}
+
+TEST_CASE("Reject malformed S3 graph locations and data prefixes") {
+  const std::string yaml = "name: sample\n";
+  auto check = [&](const std::string& path, const std::string& expected) {
+    CAPTURE(path);
+    auto location = GraphInfo::Load(path);
+    REQUIRE(location.status().IsInvalid());
+    REQUIRE(location.status().message() == expected);
+
+    auto graph = GraphInfo::Load(yaml + "prefix: " + path + "\n", ".");
+    REQUIRE(graph.status().IsInvalid());
+    REQUIRE(graph.status().message() == expected);
+  };
+
+  const std::string separator =
+      "Invalid S3 URI: expected '://' after the scheme name";
+  const std::string bucket = "Invalid S3 URI: missing bucket name";
+  check("s3a:some/bucket", separator);
+  check("s3:/some/bucket", separator);
+  check("s3a:///some/bucket", bucket);
+  check("s3:///some/bucket", bucket);
+  check("s3://", bucket);
+  check("s3n://?region=us-east-1", bucket);
+}
+
+TEST_CASE_METHOD(GlobalFixture, "Load graph from a relative YAML path") {
+  namespace fs = std::filesystem;
+  auto dir = fs::canonical(fs::path(test_data_dir) / "ldbc_sample" / "parquet");
+  auto relative = fs::relative(dir);
+  auto graph = GraphInfo::Load((relative / "ldbc_sample.graph.yml").string());
+  REQUIRE(graph.status().ok());
+  REQUIRE(graph.value()->GetPrefix() == dir.string() + "/");
+  REQUIRE(graph.value()->GetVertexInfo("person") != nullptr);
+
+  // Metadata is still looked up beside the graph YAML, not under prefix.
+  const std::string yaml =
+      "name: sample\nvertices:\n  - person.vertex.yml\nprefix: ../data\n";
+  auto from_string = GraphInfo::Load(yaml, relative.string());
+  REQUIRE(from_string.status().ok());
+  REQUIRE(from_string.value()->GetPrefix() ==
+          (dir.parent_path() / "data").string() + "/");
+  REQUIRE(from_string.value()->GetVertexInfo("person") != nullptr);
+}
+
+TEST_CASE("Save graph with a relative data prefix") {
+  namespace fs = std::filesystem;
+  auto root = fs::current_path();
+  auto graph = GraphInfo::Load("name: sample\nprefix: ../data\n",
+                               (root / "original/meta").string());
+  REQUIRE(graph.status().ok());
+  auto yaml = graph.value()->Dump();
+  REQUIRE(yaml.status().ok());
+  REQUIRE(yaml.value().find("prefix: ../data\n") != std::string::npos);
+  auto copy = GraphInfo::Load(yaml.value(), (root / "copy/meta").string());
+  REQUIRE(copy.status().ok());
+  REQUIRE(copy.value()->GetPrefix() == (root / "copy/data").string() + "/");
+}
+
+TEST_CASE("Resolve parent paths through a directory symlink") {
+  namespace fs = std::filesystem;
+  auto pattern = (fs::temp_directory_path() / "gar-prefix-XXXXXX").string();
+  REQUIRE(mkdtemp(pattern.data()) != nullptr);
+  const auto root = fs::canonical(pattern);
+  fs::create_directories(root / "real/meta");
+  fs::create_directory_symlink(root / "real/meta", root / "alias");
+
+  auto graph = GraphInfo::Load("name: sample\nprefix: ../data\n",
+                               (root / "alias").string());
+  REQUIRE(graph.status().ok());
+  REQUIRE(graph.value()->GetPrefix() == (root / "real/data").string() + "/");
+  REQUIRE(graph.value()->Save((root / "real/g.yml").string()).ok());
+  auto relative = fs::relative(root) / "alias/../g.yml";
+  auto loaded = GraphInfo::Load(relative.string());
+  REQUIRE(loaded.status().ok());
+  REQUIRE(loaded.value()->GetPrefix() == (root / "data").string() + "/");
+  fs::remove_all(root);
 }
 
 TEST_CASE_METHOD(GlobalFixture, "GraphInfo") {

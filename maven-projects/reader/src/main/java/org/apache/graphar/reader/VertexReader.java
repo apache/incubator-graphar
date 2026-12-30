@@ -30,7 +30,6 @@ import java.util.Objects;
 import java.util.TreeSet;
 import org.apache.graphar.core.ChunkMath;
 import org.apache.graphar.info.VertexInfo;
-import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.io.RowRange;
 import org.apache.graphar.storage.Storage;
 
@@ -43,18 +42,13 @@ public final class VertexReader {
     private final VertexInfo vertexInfo;
     private final URI datasetRoot;
     private final Storage storage;
-    private final PhysicalReader physicalReader;
+    private final ChunkReaders readers;
 
-    VertexReader(
-            VertexInfo vertexInfo,
-            URI datasetRoot,
-            Storage storage,
-            PhysicalReader physicalReader) {
+    VertexReader(VertexInfo vertexInfo, URI datasetRoot, Storage storage, ChunkReaders readers) {
         this.vertexInfo = Objects.requireNonNull(vertexInfo, "Vertex info cannot be null.");
         this.datasetRoot = DatasetUris.directory(datasetRoot);
         this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
-        this.physicalReader =
-                Objects.requireNonNull(physicalReader, "Physical reader cannot be null.");
+        this.readers = Objects.requireNonNull(readers, "Physical readers cannot be null.");
     }
 
     /**
@@ -135,7 +129,7 @@ public final class VertexReader {
             }
         }
         return new VertexCursor(
-                vertexInfo, datasetRoot, physicalReader, segments, selections, begin, endExclusive);
+                vertexInfo, datasetRoot, readers, segments, selections, begin, endExclusive);
     }
 
     /**
