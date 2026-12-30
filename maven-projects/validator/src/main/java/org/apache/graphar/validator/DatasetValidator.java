@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -262,6 +263,16 @@ public final class DatasetValidator {
         FileType adjacencyType = edge.getAdjacentLists().get(layout).getFileType();
         boolean adjacencyReadable = readable(adjacencyType, adjacencyUri, report);
         if (adjacencyReadable) {
+            URI offsetUri = absolute(root, edge.getOffsetChunkUri(layout, part));
+            long[] offsets =
+                    validateOffsets(
+                            offsetUri,
+                            adjacencyType,
+                            layout,
+                            Math.min(chunkSize, alignedCount - part * chunkSize),
+                            chunkSize,
+                            edgeCount,
+                            report);
             validateChunks(
                     edgeCount,
                     edge.getChunkSize(),
@@ -278,7 +289,15 @@ public final class DatasetValidator {
                                             ColumnType.of(ColumnType.Kind.INT64),
                                             false))),
                     new TopologyCheck(
-                            layout, part, chunkSize, sourceCount, destinationCount, report),
+                            layout,
+                            part,
+                            chunkSize,
+                            sourceCount,
+                            destinationCount,
+                            edge.getChunkSize(),
+                            offsets,
+                            offsetUri,
+                            report),
                     report);
         }
         for (PropertyGroup group : edge.getPropertyGroups()) {
@@ -298,19 +317,15 @@ public final class DatasetValidator {
                         report);
             }
         }
-        if (adjacencyReadable) {
-            validateOffsets(
-                    absolute(root, edge.getOffsetChunkUri(layout, part)),
-                    adjacencyType,
-                    layout,
-                    Math.min(chunkSize, alignedCount - part * chunkSize),
-                    chunkSize,
-                    edgeCount,
-                    report);
-        }
     }
 
-    private void validateOffsets(
+    /**
+     * Checks the offset chunk of one partition on its own.
+     *
+     * @return the offsets of the partition's vertices plus the end offset, to compare with the
+     *     adjacency rows, or {@code null} if they do not rise from zero to the edge count
+     */
+    private long[] validateOffsets(
             URI uri,
             FileType fileType,
             AdjListType layout,
@@ -326,11 +341,11 @@ public final class DatasetValidator {
                         uri,
                         "An unordered adjacency list must not publish offsets.");
             }
-            return;
+            return null;
         }
         if (!present) {
             report.add(ValidationIssue.Kind.MISSING_FILE, uri, MISSING);
-            return;
+            return null;
         }
         OffsetCheck check = new OffsetCheck(partitionVertices, edgeCount, report);
         long rows =
@@ -358,9 +373,11 @@ public final class DatasetValidator {
                             + " rows, expected the partition vertex count plus one: "
                             + (partitionVertices + 1));
         }
-        if (rows >= 0) {
-            check.finish(uri);
+        if (rows < 0) {
+            return null;
         }
+        check.finish(uri);
+        return check.usableOffsets();
     }
 
     private void validateChunks(
@@ -631,8 +648,12 @@ public final class DatasetValidator {
         private final long partitionSize;
         private final Long sourceCount;
         private final Long destinationCount;
+        private final long edgeChunkSize;
+        private final long[] offsets;
+        private final URI offsetUri;
         private final ValidationReport.Collector report;
         private long previousAligned = -1;
+        private long edgeRow;
 
         private TopologyCheck(
                 AdjListType layout,
@@ -640,17 +661,29 @@ public final class DatasetValidator {
                 long partitionSize,
                 Long sourceCount,
                 Long destinationCount,
+                long edgeChunkSize,
+                long[] offsets,
+                URI offsetUri,
                 ValidationReport.Collector report) {
             this.layout = layout;
             this.part = part;
             this.partitionSize = partitionSize;
             this.sourceCount = sourceCount;
             this.destinationCount = destinationCount;
+            this.edgeChunkSize = edgeChunkSize;
+            this.offsets = offsets;
+            this.offsetUri = offsetUri;
             this.report = report;
         }
 
         @Override
+        void startChunk(long chunk) {
+            edgeRow = Math.multiplyExact(chunk, edgeChunkSize);
+        }
+
+        @Override
         void check(RecordBatch batch, int row, URI uri) {
+            long position = edgeRow++;
             Object source = batch.column(0).getObject(row);
             Object destination = batch.column(1).getObject(row);
             if (!(source instanceof Long) || !(destination instanceof Long)) {
@@ -675,6 +708,8 @@ public final class DatasetValidator {
                         ValidationIssue.Kind.ADJACENCY_MISPLACED,
                         uri,
                         "Vertex " + aligned + " does not belong to partition " + part + ".");
+            } else if (offsets != null) {
+                checkOffsets(aligned, position);
             }
             if (layout.isOrdered() && aligned < previousAligned) {
                 report.add(
@@ -683,6 +718,30 @@ public final class DatasetValidator {
                         "Vertex " + aligned + " follows " + previousAligned + ".");
             }
             previousAligned = aligned;
+        }
+
+        private void checkOffsets(long aligned, long position) {
+            long index = ChunkMath.offsetInChunk(aligned, partitionSize);
+            if (index >= offsets.length - 1) {
+                return;
+            }
+            long begin = offsets[(int) index];
+            long end = offsets[(int) index + 1];
+            if (position < begin || position >= end) {
+                report.add(
+                        ValidationIssue.Kind.OFFSET_ADJACENCY_MISMATCH,
+                        offsetUri,
+                        "Offsets give vertex "
+                                + aligned
+                                + " the rows ["
+                                + begin
+                                + ", "
+                                + end
+                                + "), but row "
+                                + position
+                                + " of the adjacency list holds one of its edges;"
+                                + " either file may be wrong.");
+            }
         }
 
         private static boolean outOfRange(long id, Long count) {
@@ -697,6 +756,8 @@ public final class DatasetValidator {
         private long rows;
         private long previous;
         private long end = -1;
+        private long[] offsets = new long[16];
+        private boolean broken;
 
         private OffsetCheck(
                 long partitionVertices, long edgeCount, ValidationReport.Collector report) {
@@ -713,6 +774,7 @@ public final class DatasetValidator {
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
                         uri,
                         "Offsets must be non-null integers.");
+                broken = true;
                 return;
             }
             long offset = ((Number) value).longValue();
@@ -724,6 +786,13 @@ public final class DatasetValidator {
                         ValidationIssue.Kind.OFFSET_NOT_MONOTONIC,
                         uri,
                         "Offset " + offset + " must start at zero and never decrease.");
+                broken = true;
+            }
+            if (rows <= partitionVertices) {
+                if (rows == offsets.length) {
+                    offsets = Arrays.copyOf(offsets, Math.multiplyExact(offsets.length, 2));
+                }
+                offsets[(int) rows] = offset;
             }
             previous = offset;
             rows++;
@@ -731,6 +800,12 @@ public final class DatasetValidator {
 
         private boolean isPadded() {
             return end == previous;
+        }
+
+        private long[] usableOffsets() {
+            return broken || end != edgeCount
+                    ? null
+                    : Arrays.copyOf(offsets, Math.toIntExact(partitionVertices + 1));
         }
 
         private void finish(URI uri) {

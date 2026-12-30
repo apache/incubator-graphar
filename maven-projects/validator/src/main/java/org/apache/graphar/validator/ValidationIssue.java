@@ -54,6 +54,8 @@ public final class ValidationIssue {
         OFFSET_NOT_MONOTONIC,
         /** The last offset of an offset chunk differs from the edge count of its partition. */
         OFFSET_EDGE_COUNT_MISMATCH,
+        /** The offsets of a vertex do not span the adjacency rows that hold its edges. */
+        OFFSET_ADJACENCY_MISMATCH,
         /** A warning: offsets are stored as INT32, as older versions of the Spark library do. */
         LEGACY_INT32_OFFSETS,
         /** A warning: the last offset chunk is padded to the vertex chunk size plus one. */
