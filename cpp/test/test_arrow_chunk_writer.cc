@@ -188,8 +188,8 @@ TEST_CASE_METHOD(GlobalFixture, "TestVertexPropertyWriter") {
                     .ok());
         auto maybe_chunk = ReadParquetTable(chunk_reader.get());
         REQUIRE(maybe_chunk.ok());
-        auto index = (*maybe_chunk)->GetColumnByName(
-            GeneralParams::kVertexIndexCol);
+        auto index =
+            (*maybe_chunk)->GetColumnByName(GeneralParams::kVertexIndexCol);
         REQUIRE(index != nullptr);
         REQUIRE(index->length() == std::min(chunk_size, length - row));
         for (int64_t i = 0; i < index->length(); i++) {
