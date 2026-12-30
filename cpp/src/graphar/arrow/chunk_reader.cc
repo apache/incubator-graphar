@@ -612,18 +612,22 @@ Status AdjListArrowChunkReader::seek_dst(IdType id) {
 }
 
 Status AdjListArrowChunkReader::seek(IdType offset) {
-  if (chunk_num_ < 0) {
-    // initialize chunk_num_
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
+  IdType chunk_num = chunk_num_;
+  if (chunk_num < 0) {
+    // initialize chunk_num_ without touching the reader's state on failure
+    GAR_ASSIGN_OR_RAISE(
+        chunk_num, util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
+                                         vertex_chunk_index_));
   }
   IdType chunk_index = offset / edge_info_->GetChunkSize();
-  if (offset < 0 || chunk_index >= chunk_num_) {
+  if (offset < 0 || chunk_index >= chunk_num) {
     return Status::IndexError("The edge offset ", offset,
                               " is out of range [0,",
-                              edge_info_->GetChunkSize() * chunk_num_,
+                              edge_info_->GetChunkSize() * chunk_num,
                               "), edge type: ", edge_info_->GetEdgeType());
   }
   // The offset is valid, update the state of the reader.
+  chunk_num_ = chunk_num;
   if (chunk_index != chunk_index_) {
     chunk_table_.reset();
   }
@@ -736,13 +740,6 @@ Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
                             dst_type, " doesn't exist.");
   }
   return Make(edge_info, adj_list_type, graph_info->GetPrefix());
-}
-
-Status AdjListArrowChunkReader::initOrUpdateEdgeChunkNum() {
-  GAR_ASSIGN_OR_RAISE(chunk_num_,
-                      util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
-                                            vertex_chunk_index_));
-  return Status::OK();
 }
 
 AdjListOffsetArrowChunkReader::AdjListOffsetArrowChunkReader(

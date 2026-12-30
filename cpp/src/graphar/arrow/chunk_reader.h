@@ -390,9 +390,6 @@ class AdjListArrowChunkReader {
       AdjListType adj_list_type);
 
  private:
-  Status initOrUpdateEdgeChunkNum();
-
- private:
   std::shared_ptr<EdgeInfo> edge_info_;
   AdjListType adj_list_type_;
   std::string prefix_;
