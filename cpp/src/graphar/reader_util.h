@@ -52,11 +52,19 @@ Result<std::pair<IdType, IdType>> GetAdjListOffsetOfVertex(
  * step has succeeded.
  */
 struct EdgeChunkPosition {
-  IdType vertex_chunk_index;
-  IdType chunk_index;
-  IdType chunk_num;
+  IdType vertex_chunk_index = 0;
+  IdType chunk_index = 0;
+  IdType chunk_num = 0;
   // Edge offset within the vertex chunk, only meaningful for vertex seeks.
   IdType edge_offset = 0;
+
+  EdgeChunkPosition() = default;
+  EdgeChunkPosition(IdType vertex_chunk_index, IdType chunk_index,
+                    IdType chunk_num, IdType edge_offset = 0)
+      : vertex_chunk_index(vertex_chunk_index),
+        chunk_index(chunk_index),
+        chunk_num(chunk_num),
+        edge_offset(edge_offset) {}
 };
 
 /**
