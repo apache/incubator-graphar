@@ -193,7 +193,7 @@ final class OrderedEdgeLayoutReader {
     }
 
     EdgeCursor scanEdges(Collection<String> properties) throws IOException {
-        return partitions.scan(0, partitions.count(), properties);
+        return partitions.scan(properties);
     }
 
     private void readChunkNeighbors(long partition, List<Long> sorted, Map<Long, List<Long>> result)

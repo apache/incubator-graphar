@@ -127,7 +127,7 @@ public final class UnorderedEdgeReader {
      * @throws IllegalArgumentException if a property is blank, duplicated or undeclared
      */
     public EdgeCursor scanEdges(Collection<String> properties) throws IOException {
-        return partitions.scan(0, partitions.count(), properties);
+        return partitions.scan(properties);
     }
 
     /**
@@ -143,17 +143,6 @@ public final class UnorderedEdgeReader {
      */
     public EdgeCursor scanPartition(long partition, Collection<String> properties)
             throws IOException {
-        long count = partitions.count();
-        if (partition < 0 || partition >= count) {
-            throw new IllegalArgumentException(
-                    "Partition "
-                            + partition
-                            + " is outside the "
-                            + count
-                            + " partitions of "
-                            + layout
-                            + ".");
-        }
-        return partitions.scan(partition, partition + 1, properties);
+        return partitions.scan(partition, properties);
     }
 }

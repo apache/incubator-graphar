@@ -140,7 +140,8 @@ An unordered adjacency list has no offsets, so it can be scanned but not searche
 UnorderedEdgeReader knows =
         graph.unorderedEdges("person", "knows", "person", AdjListType.unordered_by_source);
 
-for (long partition = 0; partition < knows.partitionCount(); partition++) {
+long partitions = knows.partitionCount();
+for (long partition = 0; partition < partitions; partition++) {
     try (EdgeCursor cursor = knows.scanPartition(partition, List.of("creationDate"))) {
         while (cursor.next()) {
             GraphEdge edge = cursor.edge();

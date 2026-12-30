@@ -204,6 +204,26 @@ public class UnorderedEdgeReaderTest {
         assertTrue(physicalReader.requests.isEmpty());
     }
 
+    @Test
+    public void rejectsUndeclaredPropertiesBeforeReadingAnyCountFile() throws Exception {
+        for (String file : List.of("ldbc_sample.graph.yml", "person.vertex.yml", EDGE_YAML)) {
+            Files.copy(GraphReaderFixtureTest.FIXTURE.resolve(file), graph.resolve(file));
+        }
+        GraphReader reader = open(graph);
+        List<String> missing = List.of("missing");
+
+        assertThrows(IllegalArgumentException.class, () -> bySource(graph).scanEdges(missing));
+        assertThrows(
+                IllegalArgumentException.class, () -> bySource(graph).scanPartition(0, missing));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> reader.edge("person", "knows", "person").scanEdges(missing));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> reader.incomingEdges("person", "knows", "person").scanEdges(missing));
+        assertThrows(IOException.class, () -> bySource(graph).scanEdges());
+    }
+
     private void copyDestinationLayoutAsUnordered() throws IOException {
         Path canonical = GraphReaderFixtureTest.FIXTURE;
         for (String file : List.of("ldbc_sample.graph.yml", "person.vertex.yml")) {

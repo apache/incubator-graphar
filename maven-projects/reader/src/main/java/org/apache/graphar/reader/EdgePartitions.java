@@ -87,11 +87,35 @@ final class EdgePartitions {
         return total;
     }
 
-    /** Opens a cursor over a half-open range of partitions; chunks are opened as it advances. */
-    EdgeCursor scan(long begin, long endExclusive, Collection<String> properties)
+    /** Opens a cursor over every partition; chunks are opened as it advances. */
+    EdgeCursor scan(Collection<String> properties) throws IOException {
+        List<PropertySelection> selections = select(properties);
+        return open(0, count(), selections);
+    }
+
+    /** Opens a cursor over one partition; chunks are opened as it advances. */
+    EdgeCursor scan(long partition, Collection<String> properties) throws IOException {
+        List<PropertySelection> selections = select(properties);
+        long count = count();
+        if (partition < 0 || partition >= count) {
+            throw new IllegalArgumentException(
+                    "Partition "
+                            + partition
+                            + " is outside the "
+                            + count
+                            + " partitions of "
+                            + layout
+                            + ".");
+        }
+        return open(partition, partition + 1, selections);
+    }
+
+    private List<PropertySelection> select(Collection<String> properties) {
+        return PropertySelection.select(edgeInfo.getPropertyGroups(), properties);
+    }
+
+    private EdgeCursor open(long begin, long endExclusive, List<PropertySelection> selections)
             throws IOException {
-        List<PropertySelection> selections =
-                PropertySelection.select(edgeInfo.getPropertyGroups(), properties);
         List<EdgeCursor.Segment> segments = new ArrayList<>();
         for (long partition = begin; partition < endExclusive; partition++) {
             addSegments(segments, partition, EdgeRange.fromOffsets(0, edgeCount(partition)));
