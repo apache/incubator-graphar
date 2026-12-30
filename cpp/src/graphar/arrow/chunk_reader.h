@@ -516,6 +516,9 @@ class AdjListOffsetArrowChunkReader {
 
 /**
  * @brief The arrow chunk reader for edge property group chunks.
+ *
+ * Failed seek/seek_src/seek_dst/next_chunk/seek_chunk_index calls leave the
+ * current chunk position unchanged.
  */
 class AdjListPropertyArrowChunkReader {
  public:
@@ -661,9 +664,6 @@ class AdjListPropertyArrowChunkReader {
       const std::string& edge_type, const std::string& dst_type,
       const std::string& property_name, AdjListType adj_list_type,
       const util::FilterOptions& options = {});
-
- private:
-  Status initOrUpdateEdgeChunkNum();
 
  private:
   std::shared_ptr<EdgeInfo> edge_info_;
