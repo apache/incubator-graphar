@@ -478,10 +478,8 @@ Status ResolveVertexSeek(const std::shared_ptr<EdgeInfo>& edge_info,
                               chunk_size * chunk_num,
                               "), edge type: ", edge_info->GetEdgeType());
   }
-  out->vertex_chunk_index = new_vertex_chunk_index;
-  out->chunk_index = edge_offset / chunk_size;
-  out->chunk_num = chunk_num;
-  out->edge_offset = edge_offset;
+  *out = EdgeChunkPosition{new_vertex_chunk_index, edge_offset / chunk_size,
+                           chunk_num, edge_offset};
   return Status::OK();
 }
 
@@ -513,10 +511,8 @@ Status ResolveNextEdgeChunkPosition(const std::shared_ptr<EdgeInfo>& edge_info,
         chunk_num,
         GetEdgeChunkNum(prefix, edge_info, adj_list_type, vertex_chunk_index));
   }
-  out->vertex_chunk_index = vertex_chunk_index;
-  out->chunk_index = chunk_index;
-  out->chunk_num = chunk_num;
-  out->edge_offset = chunk_index * edge_info->GetChunkSize();
+  *out = EdgeChunkPosition{vertex_chunk_index, chunk_index, chunk_num,
+                           chunk_index * edge_info->GetChunkSize()};
   return Status::OK();
 }
 
