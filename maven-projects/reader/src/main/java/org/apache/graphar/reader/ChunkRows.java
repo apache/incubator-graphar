@@ -24,9 +24,11 @@ import java.io.IOException;
 import java.util.List;
 import org.apache.graphar.io.BatchCursor;
 import org.apache.graphar.io.ColumnRef;
+import org.apache.graphar.io.ColumnType;
 import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RecordBatch;
 import org.apache.graphar.io.RowRange;
+import org.apache.graphar.io.ValueVector;
 
 /**
  * The requested rows of one chunk, one at a time. Columns and rows that the physical reader could
@@ -94,7 +96,19 @@ final class ChunkRows implements Closeable {
 
     /** Returns a value of the current row; {@code column} counts the requested columns. */
     Object value(int column) {
-        return batch.column(positions == null ? column : positions[column]).getObject(row);
+        return vector(column).getObject(row);
+    }
+
+    /** Returns a vertex ID of the current row, or -1 if the value is not a non-negative INT64. */
+    long id(int column) {
+        ValueVector vector = vector(column);
+        return vector.field().type().kind() == ColumnType.Kind.INT64 && !vector.isNull(row)
+                ? Math.max(vector.getLong(row), -1)
+                : -1;
+    }
+
+    private ValueVector vector(int column) {
+        return batch.column(positions == null ? column : positions[column]);
     }
 
     private int[] positions(RecordBatch from) {

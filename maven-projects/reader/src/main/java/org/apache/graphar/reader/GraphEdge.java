@@ -20,7 +20,6 @@
 package org.apache.graphar.reader;
 
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -30,13 +29,13 @@ public final class GraphEdge {
     private final long destination;
     private final Map<String, Object> properties;
 
+    /** Keeps {@code properties} without a copy, so the caller must not change the map later. */
     GraphEdge(long source, long destination, Map<String, Object> properties) {
         this.source = source;
         this.destination = destination;
         this.properties =
                 Collections.unmodifiableMap(
-                        new LinkedHashMap<>(
-                                Objects.requireNonNull(properties, "Properties cannot be null.")));
+                        Objects.requireNonNull(properties, "Properties cannot be null."));
     }
 
     /**

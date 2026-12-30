@@ -41,4 +41,27 @@ public interface ValueVector {
      * true. The Java representation is defined by the vector implementation and its {@link Field}.
      */
     Object getObject(int index);
+
+    /**
+     * Returns the value at zero-based {@code index} of an integer column. A vector that holds its
+     * values as primitives overrides this method, so that no object is created per value.
+     *
+     * @throws IllegalStateException if the value is null or not an integer
+     */
+    default long getLong(int index) {
+        Object value = getObject(index);
+        if (value instanceof Long
+                || value instanceof Integer
+                || value instanceof Short
+                || value instanceof Byte) {
+            return ((Number) value).longValue();
+        }
+        throw new IllegalStateException(
+                "Column "
+                        + field().name()
+                        + (value == null ? " is null" : " holds no integer")
+                        + " at index "
+                        + index
+                        + ".");
+    }
 }
