@@ -47,6 +47,47 @@ Result<std::pair<IdType, IdType>> GetAdjListOffsetOfVertex(
     AdjListType adj_list_type, IdType vid) noexcept;
 
 /**
+ * Candidate position of an edge chunk reader. The helpers below compute a
+ * candidate locally so callers only commit it into their own state once every
+ * step has succeeded.
+ */
+struct EdgeChunkPosition {
+  IdType vertex_chunk_index;
+  IdType chunk_index;
+  IdType chunk_num;
+  // Edge offset within the vertex chunk, only meaningful for vertex seeks.
+  IdType edge_offset = 0;
+};
+
+/**
+ * @brief Resolve the edge chunk position for a source or destination vertex id.
+ *
+ * Validates the adjacency list type, the vertex id and the resulting edge
+ * offset without modifying any reader state. `current_chunk_num < 0` means the
+ * chunk number of the current vertex chunk has not been initialized yet.
+ */
+Status ResolveVertexSeek(const std::shared_ptr<EdgeInfo>& edge_info,
+                         AdjListType adj_list_type, const std::string& prefix,
+                         IdType id, bool seek_src, IdType vertex_chunk_num,
+                         IdType current_vertex_chunk_index,
+                         IdType current_chunk_num,
+                         EdgeChunkPosition* out) noexcept;
+
+/**
+ * @brief Resolve the next edge chunk position, walking into subsequent vertex
+ * chunks if needed, without modifying any reader state.
+ *
+ * `current.chunk_num < 0` means the chunk number of the current vertex chunk
+ * has not been initialized yet.
+ */
+Status ResolveNextEdgeChunkPosition(const std::shared_ptr<EdgeInfo>& edge_info,
+                                    AdjListType adj_list_type,
+                                    const std::string& prefix,
+                                    const EdgeChunkPosition& current,
+                                    IdType vertex_chunk_num,
+                                    EdgeChunkPosition* out) noexcept;
+
+/**
  * @brief Get the degrees of the vertices in the range [begin, end).
  *
  * Only the vertex count file and the offset files touched by the range are
