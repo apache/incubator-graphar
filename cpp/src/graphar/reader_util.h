@@ -88,6 +88,23 @@ Status ResolveNextEdgeChunkPosition(const std::shared_ptr<EdgeInfo>& edge_info,
                                     EdgeChunkPosition* out) noexcept;
 
 /**
+ * @brief Commit a resolved edge chunk position into reader state.
+ *
+ * `edge_offset` may be null for readers that do not keep a row-level offset.
+ */
+inline void CommitEdgeChunkPosition(IdType* vertex_chunk_index,
+                                    IdType* chunk_index, IdType* chunk_num,
+                                    const EdgeChunkPosition& next,
+                                    IdType* edge_offset = nullptr) {
+  *vertex_chunk_index = next.vertex_chunk_index;
+  *chunk_index = next.chunk_index;
+  *chunk_num = next.chunk_num;
+  if (edge_offset != nullptr) {
+    *edge_offset = next.edge_offset;
+  }
+}
+
+/**
  * @brief Get the degrees of the vertices in the range [begin, end).
  *
  * Only the vertex count file and the offset files touched by the range are

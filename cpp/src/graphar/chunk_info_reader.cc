@@ -139,9 +139,8 @@ Status AdjListChunkInfoReader::seek_src(IdType id) {
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
       vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 
@@ -150,9 +149,8 @@ Status AdjListChunkInfoReader::seek_dst(IdType id) {
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
       vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 
@@ -180,9 +178,8 @@ Status AdjListChunkInfoReader::next_chunk() {
       edge_info_, adj_list_type_, prefix_,
       {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
       &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 
@@ -322,9 +319,8 @@ Status AdjListPropertyChunkInfoReader::seek_src(IdType id) {
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
       vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 
@@ -333,9 +329,8 @@ Status AdjListPropertyChunkInfoReader::seek_dst(IdType id) {
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
       vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 
@@ -365,9 +360,8 @@ Status AdjListPropertyChunkInfoReader::next_chunk() {
       edge_info_, adj_list_type_, prefix_,
       {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
       &next));
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_index_ = next.chunk_index;
-  chunk_num_ = next.chunk_num;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next);
   return Status::OK();
 }
 

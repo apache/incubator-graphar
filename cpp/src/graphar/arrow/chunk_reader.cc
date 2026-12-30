@@ -594,10 +594,8 @@ Status AdjListArrowChunkReader::seek_src(IdType id) {
       next.chunk_index != chunk_index_) {
     chunk_table_.reset();
   }
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  chunk_index_ = next.chunk_index;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   return Status::OK();
 }
 
@@ -612,10 +610,8 @@ Status AdjListArrowChunkReader::seek_dst(IdType id) {
       next.chunk_index != chunk_index_) {
     chunk_table_.reset();
   }
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  chunk_index_ = next.chunk_index;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   return Status::OK();
 }
 
@@ -666,10 +662,8 @@ Status AdjListArrowChunkReader::next_chunk() {
       edge_info_, adj_list_type_, prefix_,
       {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
       &next));
-  chunk_index_ = next.chunk_index;
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   chunk_table_.reset();
   return Status::OK();
 }
@@ -971,10 +965,8 @@ Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
       next.chunk_index != chunk_index_) {
     chunk_table_.reset();
   }
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  chunk_index_ = next.chunk_index;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   return Status::OK();
 }
 
@@ -989,10 +981,8 @@ Status AdjListPropertyArrowChunkReader::seek_dst(IdType id) {
       next.chunk_index != chunk_index_) {
     chunk_table_.reset();
   }
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  chunk_index_ = next.chunk_index;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   return Status::OK();
 }
 
@@ -1056,10 +1046,8 @@ Status AdjListPropertyArrowChunkReader::next_chunk() {
       edge_info_, adj_list_type_, prefix_,
       {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
       &next));
-  chunk_index_ = next.chunk_index;
-  vertex_chunk_index_ = next.vertex_chunk_index;
-  chunk_num_ = next.chunk_num;
-  seek_offset_ = next.edge_offset;
+  util::CommitEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_,
+                                &chunk_num_, next, &seek_offset_);
   chunk_table_.reset();
   return Status::OK();
 }
