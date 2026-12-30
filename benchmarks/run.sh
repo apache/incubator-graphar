@@ -95,7 +95,6 @@ start_store() {
       -e RUSTFS_SECRET_KEY="$secret" rustfs/rustfs:1.1.0 > /dev/null
     access+=(-e AWS_ACCESS_KEY_ID="$key" -e AWS_SECRET_ACCESS_KEY="$secret"
       -e AWS_REGION=us-east-1 -e AWS_ENDPOINT_URL="http://$name:9000"
-      -e AWS_ALLOW_HTTP=true
       -e RCLONE_CONFIG_STORE_TYPE=s3 -e RCLONE_CONFIG_STORE_PROVIDER=Other
       -e RCLONE_CONFIG_STORE_ENV_AUTH=true
       -e RCLONE_CONFIG_STORE_ENDPOINT="http://$name:9000")

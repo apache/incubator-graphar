@@ -23,9 +23,6 @@ WORKDIR /bench
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
-# the S3 client needs ca-certificates, also for http://
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /bench/target/release/graphar-bench /usr/local/bin/bench
 COPY benchmarks/graph /graph
 ENTRYPOINT ["bench"]

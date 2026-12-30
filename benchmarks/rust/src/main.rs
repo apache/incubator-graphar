@@ -214,7 +214,7 @@ impl Bench {
             let index = batch.column(0).as_primitive::<Int64Type>();
             let id = batch.column(1).as_primitive::<Int64Type>();
             let age = batch.column(2).as_primitive::<Int32Type>();
-            let name = batch.column(3).as_string::<i32>();
+            let name = batch.column(3).as_string_view();
             for i in 0..batch.num_rows() {
                 let term = vertex_term(index.value(i), id.value(i), age.value(i), name.value(i));
                 sum = sum.wrapping_add(term);
@@ -244,18 +244,20 @@ impl Bench {
     }
 
     fn csr(&self) -> Result<Check<'_>> {
-        let (offsets, indices) = self.edges(&self.data)?.read_csr(&LIST)?;
+        let csr = self.edges(&self.data)?.read_csr_tables(&LIST)?;
         Ok(Box::new(move || {
             let mut sum = 0i64;
-            for (v, ends) in offsets.windows(2).enumerate() {
-                for &dst in &indices[ends[0] as usize..ends[1] as usize] {
-                    sum = sum.wrapping_add(csr_term(v as i64, dst));
+            for v in 0..self.graph.vertices {
+                for &dst in csr.neighbors(v as u64).flatten() {
+                    sum = sum.wrapping_add(csr_term(v, dst));
                 }
             }
+            let offsets = csr.offsets();
+            let edges: usize = csr.tables().iter().map(RecordBatch::num_rows).sum();
             let whole = offsets.len() as i64 == self.graph.vertices + 1
                 && offsets[0] == 0
                 && offsets.last() == Some(&self.expected.edges)
-                && indices.len() as i64 == self.expected.edges;
+                && edges as i64 == self.expected.edges;
             Ok(whole && sum == self.expected.csr_sum)
         }))
     }
@@ -354,14 +356,17 @@ fn main() -> Result<()> {
     let data = setting("DATA", "/data/reference/".to_string());
     let out = setting("OUT", "/data/rust/".to_string());
     let on_disk = !out.contains("://");
+    // on a folder a write is done when the files are on the disk, in a store when
+    // the store has said yes to all files
+    let out = Location::from_path_or_url(&out)?;
+    let out = if on_disk { out.durable() } else { out };
     let bench = Bench {
         expected: graph.expected(),
         graph,
         vertex_info: VertexInfo::load(format!("{yml}/person.vertex.yml"))?,
         edge_info: EdgeInfo::load(format!("{yml}/person_knows_person.edge.yml"))?,
         data: Location::from_path_or_url(data.split(',').next().unwrap_or(&data))?,
-        // on a folder a write is done when the files are on the disk
-        out: Location::from_path_or_url(&out)?.durable(),
+        out,
         next: AtomicU64::new(0),
     };
     if op == "generate" {
