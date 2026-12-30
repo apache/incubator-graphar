@@ -261,6 +261,11 @@ The text of each license is the standard Apache 2.0 license.
       dev/release/verify.py
     are modified from OpenDAL.
 
+* moby/profiles seccomp/v0.2.4 (https://github.com/moby/profiles)
+    Files:
+      benchmarks/seccomp-io-uring.json
+    is modified from moby/profiles.
+
 ================================================================
 MIT licenses
 ================================================================

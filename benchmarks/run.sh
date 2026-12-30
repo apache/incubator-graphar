@@ -49,6 +49,8 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 [ "$store" = all ] && store="disk local-s3 local-hdfs"
+# Docker's own seccomp profile, with io_uring allowed
+profile=$PWD/seccomp-io-uring.json
 vertices=$(awk "BEGIN { printf \"%d\", $sf * 1000000 }")
 
 if [ "$build" = yes ]; then
@@ -61,7 +63,7 @@ fi
 bench() {
   $CONTAINER run --rm --cpuset-cpus "$cpus" \
     --memory "${memory}m" --memory-swap "${memory}m" \
-    -v "$data:/data" "${access[@]}" \
+    --security-opt "seccomp=$profile" -v "$data:/data" "${access[@]}" \
     -e VERTICES="$vertices" -e SECONDS_TOTAL=$((warmup + seconds)) \
     -e READERS="$readers" -e HEAP=$((memory * 3 / 4))m \
     -e DATA="$3" -e OUT="$base/$4/" -e STARTED="$(date +%s.%N)" \

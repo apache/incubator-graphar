@@ -45,6 +45,9 @@ The tables are in `results/table.md`, what each language measured is in
 
 `CONTAINER=podman ./run.sh` takes another program than `docker`.
 
+The Rust library needs `io_uring`, which Docker blocks by default. So `run.sh` runs every
+language with Docker's default seccomp profile plus one rule, `seccomp-io-uring.json`.
+
 ## The graph
 
 One number sets the size, the scale factor (SF). It is linear.
