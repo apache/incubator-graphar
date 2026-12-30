@@ -48,7 +48,8 @@ public final class GraphReader {
      * @param datasetRoot the directory that relative chunk paths resolve against
      * @param storage the storage that holds the GraphAr control files
      * @param physicalReader the reader for every data chunk, whatever file type the metadata
-     *     declares
+     *     declares; it must read Parquet if labels are read, because label chunks are always
+     *     Parquet files
      */
     public GraphReader(
             GraphInfo graphInfo, URI datasetRoot, Storage storage, PhysicalReader physicalReader) {
@@ -62,6 +63,10 @@ public final class GraphReader {
      * group. A reader that cannot project columns or seek to a row range, such as one for CSV,
      * reads the chunk from its start, and the rows and columns that were not asked for are dropped;
      * the {@code reports()} of a cursor list these capabilities as declined.
+     *
+     * <p>Label chunks have no file type in the metadata and are always Parquet files, so reading
+     * labels needs a reader for {@link FileType#PARQUET}, also when the properties are stored in
+     * another format.
      *
      * @param graphInfo the graph metadata
      * @param datasetRoot the directory that relative chunk paths resolve against
@@ -91,7 +96,8 @@ public final class GraphReader {
      * @param loader the metadata loader
      * @param storage the storage that holds the GraphAr control files
      * @param physicalReader the reader for every data chunk, whatever file type the metadata
-     *     declares
+     *     declares; it must read Parquet if labels are read, because label chunks are always
+     *     Parquet files
      * @return the opened graph
      * @throws IOException if the metadata cannot be loaded
      */

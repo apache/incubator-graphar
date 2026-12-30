@@ -105,6 +105,29 @@ try (VertexCursor cursor = persons.scan(0, 3, List.of("firstName"))) {
 
 A one-vertex read requests a one-row range of the vertex's chunk. A range scan requests only the chunks the range touches. Only the property groups of the selected properties are read.
 
+Vertex types can also carry labels. Select them next to the properties, or read them for one vertex. `ldbc_sample` has no labels, so this example opens another graph of the testing data:
+
+```java
+GraphReader ldbc =
+        GraphReader.open(
+                Path.of("testing/ldbc/parquet/ldbc.graph.yml").toUri(),
+                new LocalFileSystemStringGraphInfoLoader(),
+                storage,
+                new ParquetPhysicalReader(storage));
+VertexReader organisations = ldbc.vertex("organisation");
+List<String> labels = organisations.vertexInfo().getLabels();
+
+try (VertexCursor cursor = organisations.scan(0, 3, List.of("name"), labels)) {
+    while (cursor.next()) {
+        System.out.println(cursor.vertex().property("name") + " " + cursor.vertex().labels());
+    }
+}
+
+Set<String> carried = organisations.labels(0);
+```
+
+`labels()` returns only the labels that the vertex carries. Label chunks are always Parquet files, so a reader for Parquet is needed even if the properties are stored in another format.
+
 ## Read edges and neighbors
 
 Edges are read through an `ordered_by_source` adjacency list:
