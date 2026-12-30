@@ -31,9 +31,9 @@ import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
 /**
- * A closeable cursor over ordered topology rows, either {@code ordered_by_source} or {@code
- * ordered_by_dest}. Each row is joined with the same row of the selected edge property chunks,
- * which GraphAr aligns with the adjacency list.
+ * A closeable cursor over the topology rows of one adjacency list, in stored order. Each row is
+ * joined with the same row of the selected edge property chunks, which GraphAr aligns with the
+ * adjacency list.
  */
 public final class EdgeCursor implements AutoCloseable {
     static final String SOURCE_COLUMN = "_graphArSrcIndex";
@@ -43,6 +43,7 @@ public final class EdgeCursor implements AutoCloseable {
     private final URI datasetRoot;
     private final ChunkReaders readers;
     private final AdjListType layout;
+    private final boolean bySource;
     private final long chunkSize;
     private final List<Segment> segments;
     private final Long alignedVertex;
@@ -66,7 +67,8 @@ public final class EdgeCursor implements AutoCloseable {
         this.datasetRoot = datasetRoot;
         this.readers = readers;
         this.layout = layout;
-        this.chunkSize = OrderedEdgeLayoutReader.chunkSizeOf(edgeInfo, layout);
+        this.bySource = EdgePartitions.bySource(layout);
+        this.chunkSize = EdgePartitions.vertexChunkSize(edgeInfo, layout);
         this.segments = List.copyOf(segments);
         this.alignedVertex = alignedVertex;
         this.selections = selections;
@@ -96,7 +98,6 @@ public final class EdgeCursor implements AutoCloseable {
                 finished.close();
                 continue;
             }
-            boolean bySource = layout == AdjListType.ordered_by_source;
             long edgeSource;
             long destination;
             if (alignedVertex != null) {
@@ -175,10 +176,7 @@ public final class EdgeCursor implements AutoCloseable {
                         ChunkSchemas.ADJACENCY,
                         alignedVertex == null
                                 ? List.of(SOURCE_COLUMN, DESTINATION_COLUMN)
-                                : List.of(
-                                        layout == AdjListType.ordered_by_source
-                                                ? DESTINATION_COLUMN
-                                                : SOURCE_COLUMN)));
+                                : List.of(bySource ? DESTINATION_COLUMN : SOURCE_COLUMN)));
         for (PropertySelection selection : selections) {
             chunks.add(
                     new ChunkReaders.Chunk(

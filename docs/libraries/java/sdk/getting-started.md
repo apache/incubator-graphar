@@ -134,6 +134,21 @@ The read paths request only what they need:
 - `degree`, `degrees` and `degreeStats` read offset chunks only.
 - `scanEdges` streams the chunks one at a time.
 
+An unordered adjacency list has no offsets, so it can be scanned but not searched by vertex. Scan the whole list, or one partition per worker:
+
+```java
+UnorderedEdgeReader knows =
+        graph.unorderedEdges("person", "knows", "person", AdjListType.unordered_by_source);
+
+for (long partition = 0; partition < knows.partitionCount(); partition++) {
+    try (EdgeCursor cursor = knows.scanPartition(partition, List.of("creationDate"))) {
+        while (cursor.next()) {
+            GraphEdge edge = cursor.edge();
+        }
+    }
+}
+```
+
 ## Write edges
 
 `GraphWriter` writes one edge type for one ordered layout. It writes:
