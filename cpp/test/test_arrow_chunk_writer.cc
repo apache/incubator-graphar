@@ -165,6 +165,41 @@ TEST_CASE_METHOD(GlobalFixture, "TestVertexPropertyWriter") {
             table2->GetColumnByName("gender")->ToString());
   }
 #endif
+  SECTION("TestIndexColumnOfEachChunk") {
+    const IdType chunk_size = vertex_info_parquet->GetChunkSize();
+    const IdType start_chunk_index = 3;
+    const IdType length = 2 * chunk_size + 1;
+    REQUIRE(length <= table->num_rows());
+    REQUIRE(
+        writer->WriteTable(table->Slice(0, length), start_chunk_index).ok());
+    auto pg = vertex_info_parquet->GetPropertyGroup("id");
+    REQUIRE(
+        writer->WriteTable(table->Slice(0, length), pg, start_chunk_index + 3)
+            .ok());
+
+    // both overloads number the rows on from the chunk they start at
+    for (IdType start : {start_chunk_index, start_chunk_index + 3}) {
+      for (IdType row = 0; row < length; row += chunk_size) {
+        const IdType chunk_index = start + row / chunk_size;
+        std::unique_ptr<parquet::arrow::FileReader> chunk_reader;
+        REQUIRE(graphar::util::OpenParquetArrowReader(
+                    "/tmp/vertex/person/id/chunk" + std::to_string(chunk_index),
+                    arrow::default_memory_pool(), &chunk_reader)
+                    .ok());
+        auto maybe_chunk = ReadParquetTable(chunk_reader.get());
+        REQUIRE(maybe_chunk.ok());
+        auto index = (*maybe_chunk)->GetColumnByName(
+            GeneralParams::kVertexIndexCol);
+        REQUIRE(index != nullptr);
+        REQUIRE(index->length() == std::min(chunk_size, length - row));
+        for (int64_t i = 0; i < index->length(); i++) {
+          auto value = std::static_pointer_cast<arrow::Int64Scalar>(
+              index->GetScalar(i).ValueOrDie());
+          REQUIRE(value->value == chunk_index * chunk_size + i);
+        }
+      }
+    }
+  }
   SECTION("TestVertexPropertyWriterWithOption") {
     // csv file
     // Construct the writer
