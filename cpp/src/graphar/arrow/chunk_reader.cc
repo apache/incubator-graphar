@@ -584,8 +584,6 @@ AdjListArrowChunkReader& AdjListArrowChunkReader::operator=(
 }
 
 Status AdjListArrowChunkReader::seek_src(IdType id) {
-  // Resolve the candidate first, then commit the whole position at once so a
-  // failed seek leaves the reader unchanged.
   util::EdgeChunkPosition next;
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
@@ -600,8 +598,6 @@ Status AdjListArrowChunkReader::seek_src(IdType id) {
 }
 
 Status AdjListArrowChunkReader::seek_dst(IdType id) {
-  // Resolve the candidate first, then commit the whole position at once so a
-  // failed seek leaves the reader unchanged.
   util::EdgeChunkPosition next;
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
@@ -955,8 +951,6 @@ AdjListPropertyArrowChunkReader& AdjListPropertyArrowChunkReader::operator=(
 }
 
 Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
-  // Resolve the candidate first, then commit the whole position at once so a
-  // failed seek leaves the reader unchanged.
   util::EdgeChunkPosition next;
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
@@ -971,8 +965,6 @@ Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
 }
 
 Status AdjListPropertyArrowChunkReader::seek_dst(IdType id) {
-  // Resolve the candidate first, then commit the whole position at once so a
-  // failed seek leaves the reader unchanged.
   util::EdgeChunkPosition next;
   GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
       edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
