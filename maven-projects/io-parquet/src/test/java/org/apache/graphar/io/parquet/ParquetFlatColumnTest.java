@@ -177,6 +177,10 @@ public class ParquetFlatColumnTest {
             LongVector longs = (LongVector) batch.column(5);
             FloatVector floats = (FloatVector) batch.column(6);
             DoubleVector doubles = (DoubleVector) batch.column(7);
+            for (int index : new int[] {-1, batch.rowCount()}) {
+                assertThrows(IndexOutOfBoundsException.class, () -> required.isNull(index));
+                assertThrows(IndexOutOfBoundsException.class, () -> longs.isNull(index));
+            }
             for (int row = 0; row < batch.rowCount(); row++) {
                 assertEquals(written.get(row).get(0), required.get(row));
                 assertValue(row, 1, booleans, booleans::get);

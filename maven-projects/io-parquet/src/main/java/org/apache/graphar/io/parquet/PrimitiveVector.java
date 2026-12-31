@@ -19,6 +19,7 @@
 package org.apache.graphar.io.parquet;
 
 import java.util.BitSet;
+import java.util.Objects;
 import org.apache.graphar.io.BooleanVector;
 import org.apache.graphar.io.DoubleVector;
 import org.apache.graphar.io.Field;
@@ -56,6 +57,7 @@ abstract class PrimitiveVector implements ValueVector {
 
     @Override
     public final boolean isNull(int index) {
+        Objects.checkIndex(index, valueCount);
         return nulls != null && nulls.get(index);
     }
 
