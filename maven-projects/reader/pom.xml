@@ -84,6 +84,12 @@
         </dependency>
         <dependency>
             <groupId>org.apache.graphar</groupId>
+            <artifactId>graphar-io-orc</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.graphar</groupId>
             <artifactId>graphar-storage-local</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

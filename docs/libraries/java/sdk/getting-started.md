@@ -17,6 +17,8 @@ The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a nat
 | `graphar-io-api` | Format-neutral physical read/write contract |
 | `graphar-io-parquet` | Parquet backend for `graphar-io-api` |
 | `graphar-io-csv` | CSV backend for `graphar-io-api` |
+| `graphar-io-json` | JSON backend for `graphar-io-api` |
+| `graphar-io-orc` | ORC backend for `graphar-io-api` |
 | `graphar-core` | Chunk and edge-range arithmetic |
 | `graphar-reader` | Vertex, edge and neighbor reads |
 | `graphar-writer` | Edge chunk writes |
@@ -83,10 +85,12 @@ GraphReader graph =
                 storage,
                 Map.of(
                         FileType.PARQUET, new ParquetPhysicalReader(storage),
-                        FileType.CSV, new CsvPhysicalReader(storage)));
+                        FileType.ORC, new OrcPhysicalReader(storage),
+                        FileType.CSV, new CsvPhysicalReader(storage),
+                        FileType.JSON, new JsonPhysicalReader(storage)));
 ```
 
-CSV has no index, so a CSV chunk is read from its start up to the last requested row, and columns that were not requested are parsed and dropped. `cursor.reports()` lists `ROW_RANGE` and `PROJECTION` as declined for such chunks.
+CSV and JSON have no index, so such a chunk is read from its start up to the last requested row, and columns that were not requested are parsed and dropped. `cursor.reports()` lists `ROW_RANGE` and `PROJECTION` as declined for these chunks.
 
 ## Read vertices
 
