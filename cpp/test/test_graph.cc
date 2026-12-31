@@ -634,13 +634,19 @@ TEST_CASE("EdgeIteratorFullLastChunk") {
   REQUIRE(edges->size() == expected.size());
   std::vector<std::pair<IdType, IdType>> actual;
   auto end = edges->end();
-  for (auto it = edges->begin(); it != end; ++it) {
+  auto it = edges->begin();
+  for (; it != end; ++it) {
     REQUIRE(actual.size() < expected.size());
     actual.emplace_back(it.source(), it.destination());
     REQUIRE(it.property<int64_t>("weight").value() ==
             it.source() * 10 + it.destination());
   }
   REQUIRE(actual == expected);
+  // Incrementing past the end iterator must be a no-op.
+  ++it;
+  REQUIRE(it == end);
+  ++it;
+  REQUIRE(it == end);
 }
 
 TEST_CASE("OrderedEdgesCollectionChunkBoundary") {
