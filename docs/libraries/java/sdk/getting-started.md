@@ -105,6 +105,15 @@ try (VertexCursor cursor = persons.scan(0, 3, List.of("firstName"))) {
 
 A one-vertex read requests a one-row range of the vertex's chunk. A range scan requests only the chunks the range touches. Only the property groups of the selected properties are read.
 
+The reader addresses a vertex by its internal ID, which is its position in the vertex type. To find that ID by a key, build an index over the primary key, or over another unique `int32`, `int64` or `string` property:
+
+```java
+VertexKeyIndex byId = VertexKeyIndex.build(persons);
+long vertex = byId.find(13194139533574L); // 297, or VertexKeyIndex.NOT_FOUND
+```
+
+A dataset does not store this mapping, so `build` reads the key of every vertex once and keeps the index in memory. Keep the index and use it for all lookups.
+
 ## Read edges and neighbors
 
 Edges are read through an `ordered_by_source` adjacency list:
