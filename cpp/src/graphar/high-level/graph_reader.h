@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <any>
 #include <limits>
 #include <map>
@@ -365,6 +366,15 @@ class VerticesCollection {
 
   /** The iterator pointing to the vertex with specific id. */
   VertexIter find(IdType id) {
+    if (is_filtered_) {
+      // filtered_ids_ is ascending; locate the index of the id value.
+      auto it =
+          std::lower_bound(filtered_ids_.begin(), filtered_ids_.end(), id);
+      IdType index =
+          static_cast<IdType>(std::distance(filtered_ids_.begin(), it));
+      return VertexIter(vertex_info_, prefix_, index, labels_, is_filtered_,
+                        filtered_ids_);
+    }
     return VertexIter(vertex_info_, prefix_, id, labels_);
   }
 

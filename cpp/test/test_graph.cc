@@ -546,6 +546,10 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     }
     REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
 
+    // find() on a filtered collection must locate the vertex by id value.
+    REQUIRE(universities->find(first_ids[0]).id() == first_ids[0]);
+    REQUIRE(universities->find(first_ids.back()).id() == first_ids.back());
+
     // Filter the filtered collection again with the same label: the result
     // holds the same vertices and keeps the ascending order of the ids.
     auto maybe_again =
