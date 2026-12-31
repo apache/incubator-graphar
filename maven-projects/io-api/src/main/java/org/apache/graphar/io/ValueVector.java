@@ -25,6 +25,10 @@ package org.apache.graphar.io;
  * <p>This deliberately follows the read shape of an Apache Arrow value vector without making the
  * dependency-light IO API own Arrow buffers or allocators. A format adapter may expose its native
  * vector directly when its lifetime permits, or adapt it through this interface.
+ *
+ * <p>A column of a primitive type may also be a {@link BooleanVector}, {@link IntVector}, {@link
+ * LongVector}, {@link FloatVector} or {@link DoubleVector}. That depends on the format and on the
+ * read, so a caller checks for the type and otherwise uses {@link #getObject(int)}.
  */
 public interface ValueVector {
     /** Returns the field that describes values in this vector. */

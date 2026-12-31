@@ -93,6 +93,11 @@ final class AlignedRows implements Closeable {
         return streams.get(chunk).value(column);
     }
 
+    /** Returns a vertex ID of the current row, or -1 if the value is not a non-negative INT64. */
+    long id(int chunk, int column) {
+        return streams.get(chunk).id(column);
+    }
+
     @Override
     public void close() throws IOException {
         IOException failure = closeAll(streams, null);
