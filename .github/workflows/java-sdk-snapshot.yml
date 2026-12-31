@@ -32,6 +32,7 @@ on:
       - 'maven-projects/io-parquet/**'
       - 'maven-projects/io-csv/**'
       - 'maven-projects/io-json/**'
+      - 'maven-projects/io-orc/**'
       - 'maven-projects/reader/**'
       - 'maven-projects/writer/**'
       - 'maven-projects/validator/**'
@@ -55,7 +56,7 @@ jobs:
     if: github.repository == 'apache/incubator-graphar' || inputs.dry_run
     runs-on: ubuntu-latest
     env:
-      SDK_MODULES: info,storage-api,storage-local,io-api,io-parquet,io-csv,io-json,storage-s3,core,reader,writer,validator
+      SDK_MODULES: info,storage-api,storage-local,io-api,io-parquet,io-csv,io-json,io-orc,storage-s3,core,reader,writer,validator
     steps:
       - uses: actions/checkout@v7
         with:

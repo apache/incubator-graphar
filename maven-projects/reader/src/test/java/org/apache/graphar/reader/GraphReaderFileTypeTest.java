@@ -40,13 +40,15 @@ import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.ReadRequest;
 import org.apache.graphar.io.ReadResult;
 import org.apache.graphar.io.csv.CsvPhysicalReader;
+import org.apache.graphar.io.orc.OrcPhysicalReader;
 import org.apache.graphar.io.parquet.ParquetPhysicalReader;
 import org.apache.graphar.storage.local.LocalStorage;
 import org.junit.Test;
 
 /**
- * Reads the CSV copy of {@code ldbc_sample} through the graph reader, and the Parquet copy through
- * readers that offer fewer capabilities, and compares both with the plain Parquet read.
+ * Reads the CSV and ORC copies of {@code ldbc_sample} through the graph reader, and the Parquet
+ * copy through readers that offer fewer capabilities, and compares them with the plain Parquet
+ * read.
  */
 public class GraphReaderFileTypeTest {
     private static final Path LDBC =
@@ -60,6 +62,11 @@ public class GraphReaderFileTypeTest {
     @Test
     public void csvGraphReadsLikeItsParquetCopy() throws IOException {
         assertSameGraph(open("csv", Map.of(FileType.CSV, new CsvPhysicalReader(STORAGE))));
+    }
+
+    @Test
+    public void orcGraphReadsLikeItsParquetCopy() throws IOException {
+        assertSameGraph(open("orc", Map.of(FileType.ORC, new OrcPhysicalReader(STORAGE))));
     }
 
     @Test
