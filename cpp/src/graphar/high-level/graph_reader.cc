@@ -403,9 +403,9 @@ VerticesCollection::verticesWithLabel(
           .value();
   if (vertices_collection->is_filtered_) {
     intersectIds(vertices_collection->filtered_ids_, filtered_ids);
-    new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
 
   return new_vertices_collection;
 }
@@ -452,9 +452,9 @@ VerticesCollection::verticesWithMultipleLabels(
           .value();
   if (vertices_collection->is_filtered_) {
     intersectIds(vertices_collection->filtered_ids_, filtered_ids);
-    new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
 
   return new_vertices_collection;
 }
@@ -485,9 +485,9 @@ VerticesCollection::verticesWithProperty(
                           .value();
   if (vertices_collection->is_filtered_) {
     intersectIds(vertices_collection->filtered_ids_, filtered_ids);
-    new_vertices_collection->is_filtered_ = true;
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
   return new_vertices_collection;
 }
 

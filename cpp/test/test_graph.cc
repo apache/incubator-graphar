@@ -544,6 +544,9 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     for (auto it = universities->begin(); it != universities->end(); ++it) {
       first_ids.push_back(it.id());
     }
+    // The first filter must mark the collection filtered, otherwise size()
+    // would return the unfiltered vertex count instead of filtered_ids_.
+    REQUIRE(universities->size() == first_ids.size());
     REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
 
     // Filter the filtered collection again with the same label: the result
