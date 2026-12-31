@@ -22,6 +22,7 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,12 +101,12 @@ public final class EdgeCursor implements AutoCloseable {
             long edgeSource;
             long destination;
             if (alignedVertex != null) {
-                long other = id(rows.value(0, 0), bySource ? "destination" : "source");
+                long other = id(0, bySource ? "destination" : "source");
                 edgeSource = bySource ? alignedVertex : other;
                 destination = bySource ? other : alignedVertex;
             } else {
-                edgeSource = id(rows.value(0, 0), "source");
-                destination = id(rows.value(0, 1), "destination");
+                edgeSource = id(0, "source");
+                destination = id(1, "destination");
                 long aligned = bySource ? edgeSource : destination;
                 if (aligned / chunkSize != segment.vertexChunk) {
                     throw new IllegalArgumentException(
@@ -118,7 +119,8 @@ public final class EdgeCursor implements AutoCloseable {
                                     + ".");
                 }
             }
-            Map<String, Object> properties = new LinkedHashMap<>();
+            Map<String, Object> properties =
+                    selections.isEmpty() ? Collections.emptyMap() : new LinkedHashMap<>();
             for (int index = 0; index < selections.size(); index++) {
                 List<String> names = selections.get(index).names;
                 for (int column = 0; column < names.size(); column++) {
@@ -196,12 +198,13 @@ public final class EdgeCursor implements AutoCloseable {
         return AlignedRows.open(readers, chunks, segment.range, reports);
     }
 
-    private static long id(Object value, String kind) {
-        if (!(value instanceof Long) || (Long) value < 0) {
+    private long id(int column, String kind) {
+        long id = rows.id(0, column);
+        if (id < 0) {
             throw new IllegalArgumentException(
                     "GraphAr " + kind + " IDs must be non-negative INT64 values.");
         }
-        return (Long) value;
+        return id;
     }
 
     static final class Segment {

@@ -260,7 +260,7 @@ public class ParquetPhysicalReaderWithoutOffsetIndexTest {
         }
     }
 
-    private static byte[] withoutPageIndexes(byte[] file) throws IOException {
+    static byte[] withoutPageIndexes(byte[] file) throws IOException {
         int footerLength =
                 ByteBuffer.wrap(file, file.length - 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         int footerStart = file.length - 8 - footerLength;

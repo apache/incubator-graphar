@@ -37,6 +37,7 @@ import org.apache.graphar.io.Schema;
 import org.apache.graphar.io.ValueVector;
 import org.apache.graphar.io.VectorRecordBatch;
 import org.apache.parquet.column.ColumnDescriptor;
+import org.apache.parquet.column.impl.ColumnReadStoreImpl;
 import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
@@ -74,6 +75,7 @@ final class ParquetBatchCursor implements BatchCursor {
     private long emitted;
     private long rowsRemainingInGroup;
     private PageReadStore pages;
+    private List<FlatColumn> flatColumns;
     private RecordReader<Group> rows;
     private boolean exhausted;
     private boolean closed;
@@ -122,23 +124,18 @@ final class ParquetBatchCursor implements BatchCursor {
         }
         try {
             while (true) {
-                if (rows == null && !openNextRowGroup()) {
+                if (pages == null && !openNextRowGroup()) {
                     finish();
                     return false;
                 }
                 int batchSize =
                         (int) Math.min(Math.min(rowsRemainingInGroup, BATCH_ROWS), limit - emitted);
-                Object[][] columns = new Object[outputIndexes.length][batchSize];
-                for (int index = 0; index < batchSize; index++) {
-                    Group group = rows.read();
-                    project(values(group), columns, index);
-                    emitted++;
-                    rowsRemainingInGroup--;
-                }
+                current = flatColumns == null ? readRows(batchSize) : readColumns(batchSize);
+                emitted += batchSize;
+                rowsRemainingInGroup -= batchSize;
                 if (rowsRemainingInGroup == 0) {
                     closePages();
                 }
-                current = batch(columns, batchSize);
                 if (emitted == limit) {
                     exhausted = true;
                     closeReader();
@@ -170,6 +167,26 @@ final class ParquetBatchCursor implements BatchCursor {
         closeReader();
     }
 
+    private RecordBatch readColumns(int batchSize) {
+        List<ValueVector> decoded = new ArrayList<>(flatColumns.size());
+        for (FlatColumn column : flatColumns) {
+            decoded.add(column.read(batchSize));
+        }
+        List<ValueVector> vectors = new ArrayList<>(outputIndexes.length);
+        for (int index : outputIndexes) {
+            vectors.add(decoded.get(index));
+        }
+        return new VectorRecordBatch(outputSchema, vectors, batchSize);
+    }
+
+    private RecordBatch readRows(int batchSize) {
+        Object[][] columns = new Object[outputIndexes.length][batchSize];
+        for (int index = 0; index < batchSize; index++) {
+            project(values(rows.read()), columns, index);
+        }
+        return batch(columns, batchSize);
+    }
+
     private Object[] values(Group group) {
         Object[] values = new Object[readColumns.size()];
         for (int index = 0; index < readColumns.size(); index++) {
@@ -181,7 +198,7 @@ final class ParquetBatchCursor implements BatchCursor {
     }
 
     private static Object value(Group group, int index, ParquetColumn column) {
-        if (column.field().type().kind() == org.apache.graphar.io.ColumnType.Kind.LIST) {
+        if (isList(column)) {
             return listValue(group, index, column);
         }
         return scalarValue(group, index, column.field().type().kind());
@@ -294,16 +311,9 @@ final class ParquetBatchCursor implements BatchCursor {
                                         .addSelectedRange(rowGroup.start, rowGroup.end - 1)
                                         .build())
                         : fileReader.readRowGroup(rowGroup.index);
-        MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(readSchema, fileSchema);
-        rows = columnIO.getRecordReader(pages, new GroupRecordConverter(readSchema));
-        if (filtered || rowGroup.whole) {
-            rowsRemainingInGroup = pages.getRowCount();
-        } else {
-            for (long skipped = 0; skipped < rowGroup.start; skipped++) {
-                rows.read();
-            }
-            rowsRemainingInGroup = rowGroup.end - rowGroup.start;
-        }
+        boolean sliced = !filtered && !rowGroup.whole;
+        openColumns(sliced ? rowGroup.start : 0);
+        rowsRemainingInGroup = sliced ? rowGroup.end - rowGroup.start : pages.getRowCount();
         if (rowsRemainingInGroup == 0) {
             closePages();
             return openNextRowGroup();
@@ -311,7 +321,42 @@ final class ParquetBatchCursor implements BatchCursor {
         return true;
     }
 
+    /**
+     * Prepares the read columns of the open row group. A LIST column needs its records assembled
+     * from several levels, so a read with one takes every column through Parquet records.
+     */
+    private void openColumns(long rowsToSkip) {
+        if (readColumns.stream().anyMatch(ParquetBatchCursor::isList)) {
+            MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(readSchema, fileSchema);
+            rows = columnIO.getRecordReader(pages, new GroupRecordConverter(readSchema));
+            for (long skipped = 0; skipped < rowsToSkip; skipped++) {
+                rows.read();
+            }
+            return;
+        }
+        ColumnReadStoreImpl store =
+                new ColumnReadStoreImpl(
+                        pages,
+                        new GroupRecordConverter(readSchema).getRootConverter(),
+                        readSchema,
+                        fileReader.getFileMetaData().getCreatedBy());
+        flatColumns = new ArrayList<>(readColumns.size());
+        for (int index = 0; index < readColumns.size(); index++) {
+            FlatColumn column =
+                    new FlatColumn(
+                            readColumns.get(index).field(),
+                            store.getColumnReader(readSchema.getColumns().get(index)));
+            column.skip(rowsToSkip);
+            flatColumns.add(column);
+        }
+    }
+
+    private static boolean isList(ParquetColumn column) {
+        return column.field().type().kind() == org.apache.graphar.io.ColumnType.Kind.LIST;
+    }
+
     private void closePages() throws IOException {
+        flatColumns = null;
         rows = null;
         rowsRemainingInGroup = 0;
         if (pages != null) {

@@ -17,6 +17,8 @@ The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a nat
 | `graphar-io-api` | Format-neutral physical read/write contract |
 | `graphar-io-parquet` | Parquet backend for `graphar-io-api` |
 | `graphar-io-csv` | CSV backend for `graphar-io-api` |
+| `graphar-io-json` | JSON backend for `graphar-io-api` |
+| `graphar-io-orc` | ORC backend for `graphar-io-api` |
 | `graphar-core` | Chunk and edge-range arithmetic |
 | `graphar-reader` | Vertex, edge and neighbor reads |
 | `graphar-writer` | Edge chunk writes |
@@ -83,10 +85,12 @@ GraphReader graph =
                 storage,
                 Map.of(
                         FileType.PARQUET, new ParquetPhysicalReader(storage),
-                        FileType.CSV, new CsvPhysicalReader(storage)));
+                        FileType.ORC, new OrcPhysicalReader(storage),
+                        FileType.CSV, new CsvPhysicalReader(storage),
+                        FileType.JSON, new JsonPhysicalReader(storage)));
 ```
 
-CSV has no index, so a CSV chunk is read from its start up to the last requested row, and columns that were not requested are parsed and dropped. `cursor.reports()` lists `ROW_RANGE` and `PROJECTION` as declined for such chunks.
+CSV and JSON have no index, so such a chunk is read from its start up to the last requested row, and columns that were not requested are parsed and dropped. `cursor.reports()` lists `ROW_RANGE` and `PROJECTION` as declined for these chunks.
 
 ## Read vertices
 
@@ -127,6 +131,15 @@ Set<String> carried = organisations.labels(0);
 ```
 
 `labels()` returns only the labels that the vertex carries. Label chunks are always Parquet files, so a reader for Parquet is needed even if the properties are stored in another format.
+
+The reader addresses a vertex by its internal ID, which is its position in the vertex type. To find that ID by a key, build an index over the primary key, or over another unique `int32`, `int64` or `string` property:
+
+```java
+VertexKeyIndex byId = VertexKeyIndex.build(persons);
+long vertex = byId.find(13194139533574L); // 297, or VertexKeyIndex.NOT_FOUND
+```
+
+A dataset does not store this mapping, so `build` reads the key of every vertex once and keeps the index in memory. Keep the index and use it for all lookups.
 
 ## Read edges and neighbors
 
@@ -202,7 +215,7 @@ if (!report.isValid()) {
 }
 ```
 
-A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count or an adjacency list out of order, becomes a `ValidationIssue` with its location. Offsets in an older layout, stored as INT32 or padded to the vertex chunk size, are reported as warnings: `issue.kind().isWarning()` is `true`, and the dataset stays valid.
+A defective dataset does not cause an exception. Each problem, such as a missing chunk, a wrong row count, an adjacency list out of order or offsets that point to the wrong rows, becomes a `ValidationIssue` with its location. Offsets in an older layout, stored as INT32 or padded to the vertex chunk size, are reported as warnings: `issue.kind().isWarning()` is `true`, and the dataset stays valid.
 
 ## Coming from the FastFFI library
 

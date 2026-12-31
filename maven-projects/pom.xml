@@ -106,6 +106,7 @@
         <module>io-parquet</module>
         <module>io-csv</module>
         <module>io-json</module>
+        <module>io-orc</module>
         <module>storage-s3</module>
         <module>core</module>
         <module>reader</module>
