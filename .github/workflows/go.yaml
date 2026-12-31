@@ -124,7 +124,7 @@ jobs:
           cache-dependency-path: go/graphar/go.sum
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.3.1
           working-directory: go/graphar
