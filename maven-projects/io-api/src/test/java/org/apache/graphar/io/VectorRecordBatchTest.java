@@ -66,19 +66,6 @@ public class VectorRecordBatchTest {
                                 schema, List.of(new TestVector(LABELS, List.of("wrong"))), 1));
     }
 
-    @Test
-    public void readsIntegersAsPrimitiveLongs() {
-        ValueVector ids = new TestVector(IDS, Arrays.asList(7L, 8, (short) 9, (byte) 10, null));
-        ValueVector labels = new TestVector(LABELS, List.of("a"));
-
-        assertEquals(7L, ids.getLong(0));
-        assertEquals(8L, ids.getLong(1));
-        assertEquals(9L, ids.getLong(2));
-        assertEquals(10L, ids.getLong(3));
-        assertThrows(IllegalStateException.class, () -> ids.getLong(4));
-        assertThrows(IllegalStateException.class, () -> labels.getLong(0));
-    }
-
     private static final class TestVector implements ValueVector {
         private final Field field;
         private final List<Object> values;

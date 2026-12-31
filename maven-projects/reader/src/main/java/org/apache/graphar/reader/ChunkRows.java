@@ -24,7 +24,7 @@ import java.io.IOException;
 import java.util.List;
 import org.apache.graphar.io.BatchCursor;
 import org.apache.graphar.io.ColumnRef;
-import org.apache.graphar.io.ColumnType;
+import org.apache.graphar.io.LongVector;
 import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RecordBatch;
 import org.apache.graphar.io.RowRange;
@@ -102,9 +102,11 @@ final class ChunkRows implements Closeable {
     /** Returns a vertex ID of the current row, or -1 if the value is not a non-negative INT64. */
     long id(int column) {
         ValueVector vector = vector(column);
-        return vector.field().type().kind() == ColumnType.Kind.INT64 && !vector.isNull(row)
-                ? Math.max(vector.getLong(row), -1)
-                : -1;
+        if (vector instanceof LongVector) {
+            return vector.isNull(row) ? -1 : Math.max(((LongVector) vector).get(row), -1);
+        }
+        Object value = vector.getObject(row);
+        return value instanceof Long ? Math.max((Long) value, -1) : -1;
     }
 
     private ValueVector vector(int column) {

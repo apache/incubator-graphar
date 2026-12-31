@@ -21,7 +21,6 @@ package org.apache.graphar.io.parquet;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.BitSet;
-import org.apache.graphar.io.ColumnType;
 import org.apache.graphar.io.Field;
 import org.apache.graphar.io.ValueVector;
 import org.apache.parquet.column.ColumnReader;
@@ -53,7 +52,48 @@ final class FlatColumn {
 
     /** Decodes the next {@code rows} rows. */
     ValueVector read(int rows) {
-        return field.type().kind() == ColumnType.Kind.INT64 ? readLongs(rows) : readObjects(rows);
+        switch (field.type().kind()) {
+            case BOOLEAN:
+                return readBooleans(rows);
+            case INT32:
+                return readInts(rows);
+            case INT64:
+                return readLongs(rows);
+            case FLOAT32:
+                return readFloats(rows);
+            case FLOAT64:
+                return readDoubles(rows);
+            default:
+                return readObjects(rows);
+        }
+    }
+
+    private ValueVector readBooleans(int rows) {
+        boolean[] values = new boolean[rows];
+        BitSet nulls = null;
+        for (int row = 0; row < rows; row++) {
+            if (defined()) {
+                values[row] = reader.getBoolean();
+            } else {
+                nulls = withNull(nulls, row);
+            }
+            reader.consume();
+        }
+        return new PrimitiveVector.OfBoolean(field, values, nulls);
+    }
+
+    private ValueVector readInts(int rows) {
+        int[] values = new int[rows];
+        BitSet nulls = null;
+        for (int row = 0; row < rows; row++) {
+            if (defined()) {
+                values[row] = reader.getInteger();
+            } else {
+                nulls = withNull(nulls, row);
+            }
+            reader.consume();
+        }
+        return new PrimitiveVector.OfInt(field, values, nulls);
     }
 
     private ValueVector readLongs(int rows) {
@@ -63,14 +103,45 @@ final class FlatColumn {
             if (defined()) {
                 values[row] = reader.getLong();
             } else {
-                if (nulls == null) {
-                    nulls = new BitSet(rows);
-                }
-                nulls.set(row);
+                nulls = withNull(nulls, row);
             }
             reader.consume();
         }
-        return new ParquetLongVector(field, values, nulls);
+        return new PrimitiveVector.OfLong(field, values, nulls);
+    }
+
+    private ValueVector readFloats(int rows) {
+        float[] values = new float[rows];
+        BitSet nulls = null;
+        for (int row = 0; row < rows; row++) {
+            if (defined()) {
+                values[row] = reader.getFloat();
+            } else {
+                nulls = withNull(nulls, row);
+            }
+            reader.consume();
+        }
+        return new PrimitiveVector.OfFloat(field, values, nulls);
+    }
+
+    private ValueVector readDoubles(int rows) {
+        double[] values = new double[rows];
+        BitSet nulls = null;
+        for (int row = 0; row < rows; row++) {
+            if (defined()) {
+                values[row] = reader.getDouble();
+            } else {
+                nulls = withNull(nulls, row);
+            }
+            reader.consume();
+        }
+        return new PrimitiveVector.OfDouble(field, values, nulls);
+    }
+
+    private static BitSet withNull(BitSet nulls, int row) {
+        BitSet marked = nulls == null ? new BitSet() : nulls;
+        marked.set(row);
+        return marked;
     }
 
     private ValueVector readObjects(int rows) {
@@ -90,18 +161,10 @@ final class FlatColumn {
 
     private Object value() {
         switch (field.type().kind()) {
-            case BOOLEAN:
-                return reader.getBoolean();
             case INT8:
                 return (byte) reader.getInteger();
             case INT16:
                 return (short) reader.getInteger();
-            case INT32:
-                return reader.getInteger();
-            case FLOAT32:
-                return reader.getFloat();
-            case FLOAT64:
-                return reader.getDouble();
             case STRING:
                 return reader.getBinary().toStringUsingUTF8();
             case BINARY:

@@ -31,10 +31,16 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 import org.apache.graphar.io.BatchCursor;
+import org.apache.graphar.io.BooleanVector;
 import org.apache.graphar.io.ColumnRef;
 import org.apache.graphar.io.ColumnType;
+import org.apache.graphar.io.DoubleVector;
 import org.apache.graphar.io.Field;
+import org.apache.graphar.io.FloatVector;
+import org.apache.graphar.io.IntVector;
+import org.apache.graphar.io.LongVector;
 import org.apache.graphar.io.Projection;
 import org.apache.graphar.io.ReadCapability;
 import org.apache.graphar.io.ReadRequest;
@@ -161,15 +167,35 @@ public class ParquetFlatColumnTest {
     }
 
     @Test
-    public void returnsPrimitiveLongs() throws Exception {
+    public void returnsTypedVectors() throws Exception {
         try (BatchCursor cursor = read(indexed, null, FLAT_COLUMNS).cursor()) {
             assertTrue(cursor.next());
-            ValueVector required = cursor.batch().column(0);
-            ValueVector optional = cursor.batch().column(5);
-            assertEquals(written.get(4).get(0), required.getLong(4));
-            assertEquals(written.get(4).get(5), optional.getLong(4));
-            assertTrue(optional.isNull(5));
-            assertThrows(IllegalStateException.class, () -> optional.getLong(5));
+            RecordBatch batch = cursor.batch();
+            LongVector required = (LongVector) batch.column(0);
+            BooleanVector booleans = (BooleanVector) batch.column(1);
+            IntVector ints = (IntVector) batch.column(4);
+            LongVector longs = (LongVector) batch.column(5);
+            FloatVector floats = (FloatVector) batch.column(6);
+            DoubleVector doubles = (DoubleVector) batch.column(7);
+            for (int row = 0; row < batch.rowCount(); row++) {
+                assertEquals(written.get(row).get(0), required.get(row));
+                assertValue(row, 1, booleans, booleans::get);
+                assertValue(row, 4, ints, ints::get);
+                assertValue(row, 5, longs, longs::get);
+                assertValue(row, 6, floats, floats::get);
+                assertValue(row, 7, doubles, doubles::get);
+            }
+        }
+    }
+
+    private static void assertValue(
+            int row, int column, ValueVector vector, IntFunction<Object> value) {
+        Object expected = written.get(row).get(column);
+        assertEquals(expected == null, vector.isNull(row));
+        if (expected == null) {
+            assertThrows(IllegalStateException.class, () -> value.apply(row));
+        } else {
+            assertEquals(expected, value.apply(row));
         }
     }
 
