@@ -516,6 +516,89 @@ Status ResolveNextEdgeChunkPosition(const std::shared_ptr<EdgeInfo>& edge_info,
   return Status::OK();
 }
 
+Status ResolveChunkSeek(IdType position, IdType chunk_size, IdType chunk_num,
+                        const std::string& label, const std::string& context,
+                        ChunkPosition* out, IdType position_limit) noexcept {
+  const IdType limit =
+      position_limit < 0 ? chunk_size * chunk_num : position_limit;
+  if (position < 0 || position >= limit) {
+    return Status::IndexError("The ", label, " ", position,
+                              " is out of range [0,", limit, ")", context);
+  }
+  *out = ChunkPosition{position / chunk_size, chunk_num, position};
+  return Status::OK();
+}
+
+Status ResolveNextChunkPosition(const ChunkPosition& current, IdType chunk_size,
+                                const std::string& context,
+                                ChunkPosition* out) noexcept {
+  IdType chunk_index = current.chunk_index + 1;
+  if (chunk_index >= current.chunk_num) {
+    return Status::IndexError("vertex chunk index ", chunk_index,
+                              " is out-of-bounds for chunk num ",
+                              current.chunk_num, context);
+  }
+  *out =
+      ChunkPosition{chunk_index, current.chunk_num, chunk_index * chunk_size};
+  return Status::OK();
+}
+
+Status ResolveEdgeOffsetSeek(const std::shared_ptr<EdgeInfo>& edge_info,
+                             AdjListType adj_list_type,
+                             const std::string& prefix, IdType offset,
+                             IdType vertex_chunk_index,
+                             IdType current_chunk_num,
+                             EdgeChunkPosition* out) noexcept {
+  IdType chunk_num = current_chunk_num;
+  if (chunk_num < 0) {
+    GAR_ASSIGN_OR_RAISE(
+        chunk_num,
+        GetEdgeChunkNum(prefix, edge_info, adj_list_type, vertex_chunk_index));
+  }
+  ChunkPosition resolved;
+  GAR_RETURN_NOT_OK(ResolveChunkSeek(
+      offset, edge_info->GetChunkSize(), chunk_num, "edge offset",
+      ", edge type: " + edge_info->GetEdgeType(), &resolved));
+  *out = EdgeChunkPosition{vertex_chunk_index, resolved.chunk_index,
+                           resolved.chunk_num, offset};
+  return Status::OK();
+}
+
+Status ResolveEdgeChunkIndexSeek(
+    const std::shared_ptr<EdgeInfo>& edge_info, AdjListType adj_list_type,
+    const std::string& prefix, IdType vertex_chunk_index, IdType chunk_index,
+    IdType vertex_chunk_num, const EdgeChunkPosition& current,
+    const std::string& context, bool* chunk_changed,
+    EdgeChunkPosition* out) noexcept {
+  if (vertex_chunk_index < 0 || vertex_chunk_index >= vertex_chunk_num) {
+    return Status::IndexError("vertex chunk index ", vertex_chunk_index,
+                              " is out-of-bounds for vertex chunk num ",
+                              vertex_chunk_num, context);
+  }
+  const bool vertex_chunk_changed =
+      current.chunk_num < 0 || current.vertex_chunk_index != vertex_chunk_index;
+  if (chunk_changed != nullptr) {
+    *chunk_changed = vertex_chunk_changed;
+  }
+  IdType chunk_num = current.chunk_num;
+  if (vertex_chunk_changed) {
+    GAR_ASSIGN_OR_RAISE(
+        chunk_num,
+        GetEdgeChunkNum(prefix, edge_info, adj_list_type, vertex_chunk_index));
+  }
+  if (chunk_index < 0 || chunk_index >= chunk_num) {
+    return Status::IndexError(
+        "The edge chunk index ", chunk_index, " is out of range [0,", chunk_num,
+        "), edge type: ", edge_info->GetEdgeType(), context);
+  }
+  const IdType edge_offset = chunk_index == current.chunk_index
+                                 ? current.edge_offset
+                                 : chunk_index * edge_info->GetChunkSize();
+  *out = EdgeChunkPosition{vertex_chunk_index, chunk_index, chunk_num,
+                           edge_offset};
+  return Status::OK();
+}
+
 /**
  * @brief Get the degrees of the vertices in the range [begin, end).
  *
