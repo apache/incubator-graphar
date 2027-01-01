@@ -605,8 +605,11 @@ class EdgeIter {
                             " does not exist in the edge.");
   }
 
-  /** The prefix increment operator. */
+  /** The prefix increment operator. No-op if the iterator is already at end. */
   EdgeIter& operator++() {
+    if (is_end()) {
+      return *this;
+    }
     if (num_row_of_chunk_ == 0) {
       adj_list_reader_.seek(cur_offset_);
       GAR_ASSIGN_OR_RAISE_ERROR(num_row_of_chunk_,
