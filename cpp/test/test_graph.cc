@@ -544,6 +544,9 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     for (auto it = universities->begin(); it != universities->end(); ++it) {
       first_ids.push_back(it.id());
     }
+    // The first filter must mark the collection filtered, otherwise size()
+    // would return the unfiltered vertex count instead of filtered_ids_.
+    REQUIRE(universities->size() == first_ids.size());
     REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
 
     // Filter the filtered collection again with the same label: the result
@@ -587,6 +590,60 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     REQUIRE(std::is_sorted(early_ids.begin(), early_ids.end()));
     REQUIRE(std::includes(first_ids.begin(), first_ids.end(), early_ids.begin(),
                           early_ids.end()));
+  }
+
+  SECTION("ConsecutiveFiltersFromUnfilteredCollection") {
+    std::string ldbc_path = test_data_dir + "/ldbc/parquet/ldbc.graph.yml";
+    auto maybe_ldbc_graph_info = GraphInfo::Load(ldbc_path);
+    REQUIRE(maybe_ldbc_graph_info.status().ok());
+    auto ldbc_graph_info = maybe_ldbc_graph_info.value();
+
+    auto maybe_all_organisations =
+        VerticesCollection::Make(ldbc_graph_info, "organisation");
+    REQUIRE(maybe_all_organisations.status().ok());
+
+    // Applying the same property filter twice must keep the same vertices.
+    auto predicate = _LessThan(_Property("id"), _Literal<int64_t>(1600));
+    auto maybe_first = VerticesCollection::verticesWithProperty(
+        "id", predicate, maybe_all_organisations.value());
+    REQUIRE(maybe_first.status().ok());
+    std::vector<IdType> first_ids;
+    for (auto it = maybe_first.value()->begin();
+         it != maybe_first.value()->end(); ++it) {
+      first_ids.push_back(it.id());
+    }
+    REQUIRE(first_ids.size() == 1600);
+
+    auto maybe_second = VerticesCollection::verticesWithProperty(
+        "id", predicate, maybe_first.value());
+    REQUIRE(maybe_second.status().ok());
+    std::vector<IdType> second_ids;
+    for (auto it = maybe_second.value()->begin();
+         it != maybe_second.value()->end(); ++it) {
+      second_ids.push_back(it.id());
+    }
+    REQUIRE(second_ids == first_ids);
+
+    // Applying the same multi-label filter twice must keep the same vertices.
+    auto maybe_first_label = VerticesCollection::verticesWithMultipleLabels(
+        {"university"}, maybe_all_organisations.value());
+    REQUIRE(maybe_first_label.status().ok());
+    std::vector<IdType> first_label_ids;
+    for (auto it = maybe_first_label.value()->begin();
+         it != maybe_first_label.value()->end(); ++it) {
+      first_label_ids.push_back(it.id());
+    }
+    REQUIRE(!first_label_ids.empty());
+
+    auto maybe_second_label = VerticesCollection::verticesWithMultipleLabels(
+        {"university"}, maybe_first_label.value());
+    REQUIRE(maybe_second_label.status().ok());
+    std::vector<IdType> second_label_ids;
+    for (auto it = maybe_second_label.value()->begin();
+         it != maybe_second_label.value()->end(); ++it) {
+      second_label_ids.push_back(it.id());
+    }
+    REQUIRE(second_label_ids == first_label_ids);
   }
 }
 
