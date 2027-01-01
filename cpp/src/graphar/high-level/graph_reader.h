@@ -181,7 +181,8 @@ class VertexIter {
                       const std::string& prefix, IdType offset,
                       const std::vector<std::string>& labels,
                       const bool& is_filtered = false,
-                      const std::vector<IdType>& filtered_ids = {}) noexcept {
+                      const std::vector<IdType>& filtered_ids = {},
+                      IdType vertex_num = -1) noexcept {
     if (!labels.empty()) {
       labels_ = labels;
       label_reader_ =
@@ -193,6 +194,13 @@ class VertexIter {
     is_filtered_ = is_filtered;
     filtered_ids_ = filtered_ids;
     cur_offset_ = offset;
+    vertex_num_ = vertex_num;
+    if (vertex_num_ < 0 && labels_.empty() && readers_.empty()) {
+      auto maybe_vertex_num = util::GetVertexNum(prefix, vertex_info);
+      if (maybe_vertex_num.has_value()) {
+        vertex_num_ = maybe_vertex_num.value();
+      }
+    }
   }
 
   /** Copy constructor. */
@@ -201,6 +209,7 @@ class VertexIter {
         label_reader_(other.label_reader_),
         labels_(other.labels_),
         cur_offset_(other.cur_offset_),
+        vertex_num_(other.vertex_num_),
         is_filtered_(other.is_filtered_),
         filtered_ids_(other.filtered_ids_) {}
 
@@ -306,10 +315,13 @@ class VertexIter {
   }
 
  private:
+  Result<IdType> ResolveLabelVertexId() noexcept;
+
   std::vector<VertexPropertyArrowChunkReader> readers_;
   VertexPropertyArrowChunkReader label_reader_;
   std::vector<std::string> labels_;
   IdType cur_offset_;
+  IdType vertex_num_;
   bool is_filtered_;
   std::vector<IdType> filtered_ids_;
 };
@@ -350,22 +362,23 @@ class VerticesCollection {
   /** The iterator pointing to the first vertex. */
   VertexIter begin() noexcept {
     return VertexIter(vertex_info_, prefix_, 0, labels_, is_filtered_,
-                      filtered_ids_);
+                      filtered_ids_, vertex_num_);
   }
 
   /** The iterator pointing to the past-the-end element. */
   VertexIter end() noexcept {
     if (is_filtered_) {
       return VertexIter(vertex_info_, prefix_, filtered_ids_.size(), labels_,
-                        is_filtered_, filtered_ids_);
+                        is_filtered_, filtered_ids_, vertex_num_);
     }
     return VertexIter(vertex_info_, prefix_, vertex_num_, labels_, is_filtered_,
-                      filtered_ids_);
+                      filtered_ids_, vertex_num_);
   }
 
   /** The iterator pointing to the vertex with specific id. */
   VertexIter find(IdType id) {
-    return VertexIter(vertex_info_, prefix_, id, labels_);
+    return VertexIter(vertex_info_, prefix_, id, labels_, false, {},
+                      vertex_num_);
   }
 
   /** Get the number of vertices in the collection. */
