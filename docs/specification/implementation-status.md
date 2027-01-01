@@ -52,7 +52,7 @@ Supported compression methods for the file formats:
 
 | Compression                 | C++     | Java    | Scala | Python     |
 |-----------------------------|---------|---------|-------|------------|
-| ZSTD (*)                    | ✓       | R       | ✓     | ✓          |
+| ZSTD (*)                    | ✓       | ✓       | ✓     | ✓          |
 
 :::note
 
