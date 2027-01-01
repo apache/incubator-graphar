@@ -31,7 +31,6 @@ import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.apache.graphar.core.ChunkMath;
-import org.apache.graphar.core.ChunkRange;
 import org.apache.graphar.core.EdgeRange;
 import org.apache.graphar.core.OffsetLocation;
 import org.apache.graphar.core.OrderedAdjacencyResolver;
@@ -54,9 +53,9 @@ final class OrderedEdgeLayoutReader {
     private final long vertexChunkSize;
     private final EdgeInfo edgeInfo;
     private final URI datasetRoot;
-    private final Storage storage;
     private final ChunkReaders readers;
     private final OrderedAdjacencyResolver resolver;
+    private final EdgePartitions partitions;
 
     OrderedEdgeLayoutReader(
             AdjListType layout,
@@ -67,17 +66,11 @@ final class OrderedEdgeLayoutReader {
         this.layout = Objects.requireNonNull(layout, "Adjacency list type cannot be null.");
         this.edgeInfo = Objects.requireNonNull(edgeInfo, "Edge info cannot be null.");
         this.datasetRoot = DatasetUris.directory(datasetRoot);
-        this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
         this.readers = Objects.requireNonNull(readers, "Physical readers cannot be null.");
         this.resolver = new OrderedAdjacencyResolver(edgeInfo, layout);
         this.endpoint = layout == AdjListType.ordered_by_source ? "source" : "destination";
-        this.vertexChunkSize = chunkSizeOf(edgeInfo, layout);
-    }
-
-    static long chunkSizeOf(EdgeInfo edgeInfo, AdjListType layout) {
-        return layout == AdjListType.ordered_by_source
-                ? edgeInfo.getSrcChunkSize()
-                : edgeInfo.getDstChunkSize();
+        this.vertexChunkSize = EdgePartitions.vertexChunkSize(edgeInfo, layout);
+        this.partitions = new EdgePartitions(layout, edgeInfo, datasetRoot, storage, readers);
     }
 
     EdgeInfo edgeInfo() {
@@ -85,16 +78,11 @@ final class OrderedEdgeLayoutReader {
     }
 
     long vertexCount() throws IOException {
-        return ControlFileReader.readNonNegativeLong(
-                storage, DatasetUris.resolve(datasetRoot, edgeInfo.getVerticesNumFileUri(layout)));
+        return partitions.vertexCount();
     }
 
     long edgeCount() throws IOException {
-        long total = 0;
-        for (long count : partitionEdgeCounts()) {
-            total = Math.addExact(total, count);
-        }
-        return total;
+        return partitions.edgeCount();
     }
 
     EdgeCursor edges(long vertexId, Collection<String> properties) throws IOException {
@@ -103,7 +91,7 @@ final class OrderedEdgeLayoutReader {
         OffsetLocation location = resolver.locate(vertexId);
         EdgeRange range = readOffsetPair(location);
         List<EdgeCursor.Segment> segments = new ArrayList<>();
-        addSegments(segments, location.vertexChunkIndex(), range);
+        partitions.addSegments(segments, location.vertexChunkIndex(), range);
         return new EdgeCursor(
                 edgeInfo, datasetRoot, readers, layout, segments, vertexId, selections);
     }
@@ -205,14 +193,7 @@ final class OrderedEdgeLayoutReader {
     }
 
     EdgeCursor scanEdges(Collection<String> properties) throws IOException {
-        List<PropertySelection> selections =
-                PropertySelection.select(edgeInfo.getPropertyGroups(), properties);
-        long[] counts = partitionEdgeCounts();
-        List<EdgeCursor.Segment> segments = new ArrayList<>();
-        for (int partition = 0; partition < counts.length; partition++) {
-            addSegments(segments, partition, EdgeRange.fromOffsets(0, counts[partition]));
-        }
-        return new EdgeCursor(edgeInfo, datasetRoot, readers, layout, segments, null, selections);
+        return partitions.scan(properties);
     }
 
     private void readChunkNeighbors(long partition, List<Long> sorted, Map<Long, List<Long>> result)
@@ -263,7 +244,7 @@ final class OrderedEdgeLayoutReader {
         int firstIndex = Math.toIntExact(run.get(0) - firstVertex);
         int lastIndex = Math.toIntExact(run.get(run.size() - 1) - firstVertex);
         List<EdgeCursor.Segment> segments = new ArrayList<>();
-        addSegments(
+        partitions.addSegments(
                 segments,
                 partition,
                 EdgeRange.fromOffsets(offsets[firstIndex], offsets[lastIndex + 1]));
@@ -303,17 +284,6 @@ final class OrderedEdgeLayoutReader {
     private static long degreeOf(long vertex, long firstVertex, long[] offsets) {
         int index = Math.toIntExact(vertex - firstVertex);
         return offsets[index + 1] - offsets[index];
-    }
-
-    private void addSegments(List<EdgeCursor.Segment> segments, long partition, EdgeRange range) {
-        long chunkSize = edgeInfo.getChunkSize();
-        ChunkRange chunks = range.edgeChunks(chunkSize);
-        for (long chunk = chunks.begin(); chunk < chunks.end(); chunk++) {
-            long chunkStart = Math.multiplyExact(chunk, chunkSize);
-            long start = Math.max(range.begin(), chunkStart) - chunkStart;
-            long end = Math.min(range.end() - chunkStart, chunkSize);
-            segments.add(new EdgeCursor.Segment(partition, chunk, new RowRange(start, end)));
-        }
     }
 
     private EdgeRange readOffsetPair(OffsetLocation location) throws IOException {
@@ -357,18 +327,5 @@ final class OrderedEdgeLayoutReader {
             }
         }
         return count == expected ? offsets : Arrays.copyOf(offsets, count);
-    }
-
-    private long[] partitionEdgeCounts() throws IOException {
-        long partitions = ChunkMath.chunkCount(vertexCount(), vertexChunkSize);
-        long[] counts = new long[Math.toIntExact(partitions)];
-        for (int partition = 0; partition < counts.length; partition++) {
-            counts[partition] =
-                    ControlFileReader.readNonNegativeLong(
-                            storage,
-                            DatasetUris.resolve(
-                                    datasetRoot, edgeInfo.getEdgesNumFileUri(layout, partition)));
-        }
-        return counts;
     }
 }

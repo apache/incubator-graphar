@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.loader.GraphInfoLoader;
+import org.apache.graphar.info.type.AdjListType;
 import org.apache.graphar.info.type.FileType;
 import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.storage.Storage;
@@ -174,6 +175,27 @@ public final class GraphReader {
             String srcType, String edgeType, String dstType) {
         return new OrderedDestinationEdgeReader(
                 graphInfo.getEdgeInfo(srcType, edgeType, dstType), datasetRoot, storage, readers);
+    }
+
+    /**
+     * Opens one unordered adjacency list of one declared edge type for scans.
+     *
+     * @param srcType the source vertex type
+     * @param edgeType the edge type
+     * @param dstType the destination vertex type
+     * @param layout {@code unordered_by_source} or {@code unordered_by_dest}
+     * @return the edge reader
+     * @throws IllegalArgumentException if {@code layout} is ordered or the edge type does not
+     *     declare it
+     */
+    public UnorderedEdgeReader unorderedEdges(
+            String srcType, String edgeType, String dstType, AdjListType layout) {
+        return new UnorderedEdgeReader(
+                layout,
+                graphInfo.getEdgeInfo(srcType, edgeType, dstType),
+                datasetRoot,
+                storage,
+                readers);
     }
 
     /**
