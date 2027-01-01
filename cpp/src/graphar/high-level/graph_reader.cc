@@ -214,8 +214,11 @@ Result<std::vector<IdType>> VerticesCollection::filter(
           new_filename.c_str(), row_num, TOT_LABEL_NUM, TESTED_LABEL_NUM,
           tested_label_ids, IsValid, chunk_idx, CHUNK_SIZE, &indices, bitmap,
           QUERY_TYPE::INDEX);
-      if (count != 0)
-        valid_chunk_.emplace_back(static_cast<IdType>(chunk_idx));
+      if (count != 0) {
+        auto* chunks =
+            new_valid_chunk != nullptr ? new_valid_chunk : &valid_chunk_;
+        chunks->emplace_back(static_cast<IdType>(chunk_idx));
+      }
     }
   }
   // std::cout << "Total valid count: " << total_count << std::endl;
@@ -323,7 +326,9 @@ Result<std::vector<IdType>> VerticesCollection::filter(
       int count = filter_table->num_rows();
       filter_reader->next_chunk();
       if (count != 0) {
-        valid_chunk_.emplace_back(static_cast<IdType>(chunk_idx));
+        auto* chunks =
+            new_valid_chunk != nullptr ? new_valid_chunk : &valid_chunk_;
+        chunks->emplace_back(static_cast<IdType>(chunk_idx));
         // TODO(elssky): record indices
         int kVertexIndexCol = filter_table->schema()->GetFieldIndex(
             GeneralParams::kVertexIndexCol);
