@@ -175,9 +175,9 @@ public final class GraphWriter {
      * @throws IOException if a chunk, control file or spill file cannot be written, or the layout
      *     was already published and this writer does not overwrite
      * @throws IllegalArgumentException if the layout is not declared, is unordered or is not stored
-     *     as Parquet, or if an edge has a negative ID, an aligned endpoint at or beyond {@code
-     *     alignedVertexCount}, or property values that do not match the declared names, types,
-     *     cardinality and nullability
+     *     as Parquet, if two outputs of the graph's edge types share a path, or if an edge has a
+     *     negative ID, an aligned endpoint at or beyond {@code alignedVertexCount}, or property
+     *     values that do not match the declared names, types, cardinality and nullability
      */
     public EdgeWriteStats writeEdges(
             EdgeInfo edgeInfo,
@@ -215,7 +215,7 @@ public final class GraphWriter {
             group.forEach(properties::add);
         }
         ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
-        requireDistinctPaths(edgeInfo, layout, groups, files);
+        requireDistinctPaths(edgeInfo, files);
         URI vertexCountUri = edgeInfo.getVerticesNumFileUri(layout);
         if (writeMode == WriteMode.CREATE_NEW && files.exists(vertexCountUri)) {
             throw new FileAlreadyExistsException(files.resolve(vertexCountUri).toString());
@@ -382,23 +382,47 @@ public final class GraphWriter {
     }
 
     /**
-     * Fails if two adjacency lists, or an adjacency list and a property group, or two property
-     * groups would write the same chunk files.
+     * Fails if two outputs of the graph's edge types would be the same file. As for vertex types,
+     * every declared edge type counts with all of its layouts, and an invalid one is left out.
      */
-    private static void requireDistinctPaths(
-            EdgeInfo edgeInfo, AdjListType layout, List<PropertyGroup> groups, ControlFiles files) {
+    private void requireDistinctPaths(EdgeInfo edgeInfo, ControlFiles files) {
         Map<URI, String> owners = new HashMap<>();
-        for (AdjListType declared : edgeInfo.getAdjacentLists().keySet()) {
-            requireUnowned(
-                    owners,
-                    files.resolve(edgeInfo.getAdjacentListChunkUri(declared, 0, 0)),
-                    "adjacency list " + declared);
+        requireUnowned(owners, edgeInfo, files);
+        for (EdgeInfo other : graphInfo.getEdgeInfos()) {
+            if (other.isValidated() && !other.getConcat().equals(edgeInfo.getConcat())) {
+                requireUnowned(owners, other, files);
+            }
         }
-        for (PropertyGroup group : groups) {
+    }
+
+    private static void requireUnowned(
+            Map<URI, String> owners, EdgeInfo edgeInfo, ControlFiles files) {
+        for (AdjListType layout : edgeInfo.getAdjacentLists().keySet()) {
+            String type = " in " + layout + " of edge type '" + edgeInfo.getConcat() + "'";
             requireUnowned(
                     owners,
-                    files.resolve(edgeInfo.getPropertyGroupChunkUri(group, layout, 0, 0)),
-                    "property group " + group);
+                    files.resolve(edgeInfo.getAdjacentListChunkUri(layout, 0, 0)),
+                    "adjacency list" + type);
+            requireUnowned(
+                    owners,
+                    files.resolve(edgeInfo.getVerticesNumFileUri(layout)),
+                    "vertex count" + type);
+            requireUnowned(
+                    owners,
+                    files.resolve(edgeInfo.getEdgesNumFileUri(layout, 0)),
+                    "edge count" + type);
+            if (layout.isOrdered()) {
+                requireUnowned(
+                        owners,
+                        files.resolve(edgeInfo.getOffsetChunkUri(layout, 0)),
+                        "offsets" + type);
+            }
+            for (PropertyGroup group : edgeInfo.getPropertyGroups()) {
+                requireUnowned(
+                        owners,
+                        files.resolve(edgeInfo.getPropertyGroupChunkUri(group, layout, 0, 0)),
+                        "property group " + group + type);
+            }
         }
     }
 
