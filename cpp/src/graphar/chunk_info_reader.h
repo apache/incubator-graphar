@@ -26,7 +26,11 @@
 
 namespace graphar {
 
-/** The chunk info reader for vertex property group. */
+/**
+ * The chunk info reader for vertex property group.
+ *
+ * Failed seek/next_chunk calls leave the current chunk position unchanged.
+ */
 class VertexPropertyChunkInfoReader {
  public:
   ~VertexPropertyChunkInfoReader() {}
@@ -45,9 +49,8 @@ class VertexPropertyChunkInfoReader {
 
   /**
    * @brief Sets chunk position indicator for reader by internal vertex id.
-   *    If internal vertex id is not found, will return Status::IndexError
-   * error. After seeking to an invalid vertex id, the next call to GetChunk
-   * function may undefined, e.g. return an non exist path.
+   *    If internal vertex id is out of range, will return Status::IndexError
+   * error and leave the current position unchanged.
    *
    * @param id the internal vertex id.
    */
@@ -112,9 +115,15 @@ class VertexPropertyChunkInfoReader {
   std::string prefix_;
   IdType chunk_index_;
   IdType chunk_num_;
+  IdType vertex_num_;
 };
 
-/** The chunk info reader for adj list topology chunk. */
+/**
+ * The chunk info reader for adj list topology chunk.
+ *
+ * Failed seek/seek_src/seek_dst/next_chunk calls leave the current chunk
+ * position unchanged.
+ */
 class AdjListChunkInfoReader {
  public:
   ~AdjListChunkInfoReader() {}
@@ -201,6 +210,11 @@ class AdjListChunkInfoReader {
   std::shared_ptr<FileSystem> fs_;
 };
 
+/**
+ * The chunk info reader for adj list offset chunk.
+ *
+ * Failed seek/next_chunk calls leave the current chunk position unchanged.
+ */
 class AdjListOffsetChunkInfoReader {
  public:
   ~AdjListOffsetChunkInfoReader() {}
@@ -275,6 +289,9 @@ class AdjListOffsetChunkInfoReader {
 
 /**
  * The chunk info reader for edge property group chunk.
+ *
+ * Failed seek/seek_src/seek_dst/next_chunk calls leave the current chunk
+ * position unchanged.
  */
 class AdjListPropertyChunkInfoReader {
  public:

@@ -120,6 +120,10 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(table->num_rows() == 3);
 
       REQUIRE(reader->next_chunk().IsIndexError());
+      // The failed next_chunk() leaves the reader where it was.
+      result = reader->GetChunk(graphar::GetChunkVersion::V1);
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 3);
     }
 
     SECTION("GetChunkV2") {
@@ -352,6 +356,104 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
         reader->Filter(filter);
         reader->Select(expected_cols);
         walkReader(reader);
+      }
+
+      SECTION("Select() applies to every GetChunkVersion") {
+        for (auto version :
+             {graphar::GetChunkVersion::V1, graphar::GetChunkVersion::V2,
+              graphar::GetChunkVersion::AUTO}) {
+          auto maybe_reader = VertexPropertyArrowChunkReader::Make(
+              graph_info, src_type, filter_pg);
+          REQUIRE(maybe_reader.status().ok());
+          auto reader = maybe_reader.value();
+          reader->Select(expected_cols);
+          auto result = reader->GetChunk(version);
+          REQUIRE(!result.has_error());
+          REQUIRE(result.value()->num_rows() == vertex_info->GetChunkSize());
+          REQUIRE(result.value()->ColumnNames() == expected_cols);
+
+          // "id" is in another property group
+          std::vector<std::string> other_group_cols = {"id"};
+          maybe_reader = VertexPropertyArrowChunkReader::Make(
+              graph_info, src_type, filter_pg);
+          REQUIRE(maybe_reader.status().ok());
+          reader = maybe_reader.value();
+          reader->Select(other_group_cols);
+          auto error = reader->GetChunk(version).error();
+          REQUIRE(error.IsInvalid());
+          REQUIRE(error.message().find(
+                      "id in the columns does not match the property group") !=
+                  std::string::npos);
+        }
+      }
+
+      SECTION("Filter() applies to every GetChunkVersion") {
+        std::cout << "Vertex property Filter() with every GetChunkVersion:\n";
+        auto pg = graph_info->GetVertexInfo(src_type)->GetPropertyGroup(
+            filter_property);
+        auto read_with_filter = [&](graphar::GetChunkVersion version) {
+          auto maybe_reader =
+              VertexPropertyArrowChunkReader::Make(graph_info, src_type, pg);
+          REQUIRE(maybe_reader.status().ok());
+          auto reader = maybe_reader.value();
+          reader->Filter(filter);
+          auto result = reader->GetChunk(version);
+          REQUIRE(!result.has_error());
+          return result.value();
+        };
+
+        auto expected = read_with_filter(graphar::GetChunkVersion::V1);
+        auto actual_v2 = read_with_filter(graphar::GetChunkVersion::V2);
+        auto actual_auto = read_with_filter(graphar::GetChunkVersion::AUTO);
+
+        std::cout << "Chunk size (rows without filter): "
+                  << vertex_info->GetChunkSize() << '\n';
+        std::cout << "Expected rows (V1): " << expected->num_rows() << '\n';
+        std::cout << "Actual rows (V2): " << actual_v2->num_rows() << '\n';
+        std::cout << "Actual rows (AUTO): " << actual_auto->num_rows() << '\n';
+
+        REQUIRE(actual_auto->num_rows() == expected->num_rows());
+        REQUIRE(actual_v2->num_rows() == expected->num_rows());
+      }
+
+      SECTION("Filter() and Select() invalidate the cached chunk") {
+        auto male_filter = _Equal(_Property(filter_property), _Literal("male"));
+        auto make_reader = [&]() {
+          auto maybe_reader = VertexPropertyArrowChunkReader::Make(
+              graph_info, src_type, filter_pg);
+          REQUIRE(maybe_reader.status().ok());
+          return maybe_reader.value();
+        };
+
+        for (auto version :
+             {graphar::GetChunkVersion::V1, graphar::GetChunkVersion::V2,
+              graphar::GetChunkVersion::AUTO}) {
+          auto reader = make_reader();
+          reader->Filter(filter);
+          auto first = reader->GetChunk(version);
+          REQUIRE(!first.has_error());
+
+          reader->Filter(male_filter);
+          auto second = reader->GetChunk(version);
+          REQUIRE(!second.has_error());
+          auto expected_reader = make_reader();
+          expected_reader->Filter(male_filter);
+          auto expected = expected_reader->GetChunk(version);
+          REQUIRE(!expected.has_error());
+          REQUIRE(second.value()->Equals(*expected.value()));
+          REQUIRE(!second.value()->Equals(*first.value()));
+
+          reader->Filter(nullptr);
+          auto unfiltered = reader->GetChunk(version);
+          REQUIRE(!unfiltered.has_error());
+          REQUIRE(unfiltered.value()->num_rows() ==
+                  vertex_info->GetChunkSize());
+
+          reader->Select(expected_cols);
+          auto selected = reader->GetChunk(version);
+          REQUIRE(!selected.has_error());
+          REQUIRE(selected.value()->ColumnNames() == expected_cols);
+        }
       }
 
       SECTION("pushdown property that don't exist") {
@@ -698,7 +800,18 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // A seek out of range fails and leaves the reader where it was.
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      auto table_before_failed_seek = result.value();
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(1 << 30).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() ==
+              table_before_failed_seek->num_rows());
+      REQUIRE(result.value()->Equals(*table_before_failed_seek));
 
       // seek src & dst
       REQUIRE(reader->seek_src(100).ok());
@@ -707,6 +820,7 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 644);
       REQUIRE(!reader->seek_dst(100).ok());
+      REQUIRE(reader->seek_src(-1).IsIndexError());
 
       REQUIRE(reader->seek_src(900).ok());
       result = reader->GetChunk();
@@ -714,7 +828,11 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 4);
 
+      // The failed next_chunk() leaves the reader where it was.
       REQUIRE(reader->next_chunk().IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 4);
     }
 
     SECTION("Make from edge info") {
@@ -739,6 +857,14 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // Invalid positions are rejected and leave the reader where it is.
+      REQUIRE(reader->seek_chunk_index(100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(-1).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, 100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, -1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 644);
     }
   }
 
@@ -766,7 +892,18 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // A seek out of range fails and leaves the reader where it was.
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      auto table_before_failed_seek = result.value();
       REQUIRE(reader->seek(1024).IsIndexError());
+      REQUIRE(reader->seek(1 << 30).IsIndexError());
+      REQUIRE(reader->seek(-1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() ==
+              table_before_failed_seek->num_rows());
+      REQUIRE(result.value()->Equals(*table_before_failed_seek));
 
       // seek src & dst
       REQUIRE(reader->seek_src(100).ok());
@@ -775,6 +912,11 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 644);
       REQUIRE(!reader->seek_dst(100).ok());
+      REQUIRE(reader->seek_src(-1).IsIndexError());
+      REQUIRE(reader->seek_src(1000).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->Equals(*table));
 
       REQUIRE(reader->seek_src(900).ok());
       result = reader->GetChunk();
@@ -782,7 +924,11 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       table = result.value();
       REQUIRE(table->num_rows() == 4);
 
+      // The failed next_chunk() leaves the reader where it was.
       REQUIRE(reader->next_chunk().IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->num_rows() == 4);
     }
 
     SECTION("PropertyPushDown") {
@@ -870,6 +1016,14 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
       REQUIRE(!result.has_error());
       table = result.value();
       REQUIRE(table->num_rows() == 644);
+      // Invalid positions are rejected and leave the reader where it is.
+      REQUIRE(reader->seek_chunk_index(100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(-1).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, 100).IsIndexError());
+      REQUIRE(reader->seek_chunk_index(1, -1).IsIndexError());
+      result = reader->GetChunk();
+      REQUIRE(!result.has_error());
+      REQUIRE(result.value()->Equals(*table));
     }
   }
 
@@ -896,7 +1050,77 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
     array = result.value();
     REQUIRE(array->length() == 4);
     REQUIRE(reader->next_chunk().IsIndexError());
+    // Seeks out of range fail and leave the reader where it is.
     REQUIRE(reader->seek(1024).IsIndexError());
+    REQUIRE(reader->seek(-1).IsIndexError());
+    result = reader->GetChunk();
+    REQUIRE(!result.has_error());
+    REQUIRE(result.value()->length() == 4);
+    // The failed next_chunk() leaves the reader where it was.
+    REQUIRE(reader->next_chunk().IsIndexError());
+    result = reader->GetChunk();
+    REQUIRE(!result.has_error());
+    REQUIRE(result.value()->length() == 4);
+  }
+}
+
+TEST_CASE_METHOD(GlobalFixture, "AdjListPropertyArrowChunkReaderOptions") {
+  auto maybe_graph_info =
+      GraphInfo::Load(test_data_dir + "/neo4j/MovieGraph.graph.yml");
+  REQUIRE(maybe_graph_info.status().ok());
+  auto graph_info = maybe_graph_info.value();
+  std::string src_type = "Person", edge_type = "REVIEWED", dst_type = "Movie";
+  auto edge_info = graph_info->GetEdgeInfo(src_type, edge_type, dst_type);
+  REQUIRE(edge_info != nullptr);
+  auto property_group = edge_info->GetPropertyGroup("rating");
+  REQUIRE(property_group != nullptr);
+
+  auto make_reader = [&]() {
+    auto maybe_reader = AdjListPropertyArrowChunkReader::Make(
+        edge_info, property_group, AdjListType::ordered_by_source,
+        graph_info->GetPrefix());
+    REQUIRE(maybe_reader.status().ok());
+    auto reader = maybe_reader.value();
+    REQUIRE(reader->seek_chunk_index(1, 0).ok());
+    return reader;
+  };
+
+  SECTION("Select() invalidates the cached chunk") {
+    auto reader = make_reader();
+    auto full = reader->GetChunk();
+    REQUIRE(!full.has_error());
+    REQUIRE(full.value() != nullptr);
+    REQUIRE(full.value()->num_columns() == 2);
+
+    std::vector<std::string> selected_cols = {"summary"};
+    reader->Select(selected_cols);
+    auto selected = reader->GetChunk();
+    REQUIRE(!selected.has_error());
+    REQUIRE(selected.value()->ColumnNames() == selected_cols);
+  }
+
+  SECTION("Filter() invalidates the cached chunk") {
+    auto reader = make_reader();
+    auto all_rows = reader->GetChunk();
+    REQUIRE(!all_rows.has_error());
+    REQUIRE(all_rows.value() != nullptr);
+    REQUIRE(all_rows.value()->num_rows() > 0);
+
+    auto greater = _GreaterThan(_Property("rating"), _Literal(int64_t{3}));
+    reader->Filter(greater);
+    auto filtered = reader->GetChunk();
+    REQUIRE(!filtered.has_error());
+    auto expected_reader = make_reader();
+    expected_reader->Filter(greater);
+    auto expected = expected_reader->GetChunk();
+    REQUIRE(!expected.has_error());
+    REQUIRE(filtered.value()->Equals(*expected.value()));
+
+    auto less = _LessThan(_Property("rating"), _Literal(int64_t{3}));
+    reader->Filter(less);
+    auto other = reader->GetChunk();
+    REQUIRE(!other.has_error());
+    REQUIRE(!other.value()->Equals(*filtered.value()));
   }
 }
 

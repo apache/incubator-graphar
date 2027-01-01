@@ -26,23 +26,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.VertexInfo;
-import org.apache.graphar.io.PhysicalReader;
+import org.apache.graphar.info.type.FileType;
 import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
 /**
  * A closeable cursor over a half-open range of vertices in index order. Each vertex is joined with
- * the same row of the selected property group chunks, which GraphAr aligns by row position. When no
- * property is selected the IDs are produced from the range alone and no chunk is read.
+ * the same row of the selected property group chunks and of the label chunk, which GraphAr aligns
+ * by row position. When neither a property nor a label is selected the IDs are produced from the
+ * range alone and no chunk is read.
  */
 public final class VertexCursor implements AutoCloseable {
     static final String INDEX_COLUMN = "_graphArVertexIndex";
 
     private final VertexInfo vertexInfo;
     private final URI datasetRoot;
-    private final PhysicalReader physicalReader;
+    private final ChunkReaders readers;
     private final List<Segment> segments;
     private final List<PropertySelection> selections;
+    private final List<String> labels;
     private final long endExclusive;
     private final List<ReadReport> reports = new ArrayList<>();
     private long nextId;
@@ -54,16 +56,18 @@ public final class VertexCursor implements AutoCloseable {
     VertexCursor(
             VertexInfo vertexInfo,
             URI datasetRoot,
-            PhysicalReader physicalReader,
+            ChunkReaders readers,
             List<Segment> segments,
             List<PropertySelection> selections,
+            List<String> labels,
             long begin,
             long endExclusive) {
         this.vertexInfo = vertexInfo;
         this.datasetRoot = datasetRoot;
-        this.physicalReader = physicalReader;
+        this.readers = readers;
         this.segments = List.copyOf(segments);
         this.selections = selections;
+        this.labels = labels;
         this.nextId = begin;
         this.endExclusive = endExclusive;
     }
@@ -77,7 +81,7 @@ public final class VertexCursor implements AutoCloseable {
     public boolean next() throws IOException {
         current = null;
         while (!closed) {
-            if (selections.isEmpty()) {
+            if (selections.isEmpty() && labels.isEmpty()) {
                 if (nextId == endExclusive) {
                     close();
                     return false;
@@ -99,10 +103,15 @@ public final class VertexCursor implements AutoCloseable {
                 finished.close();
                 continue;
             }
-            Object index = rows.value(0, 0);
-            if (!(index instanceof Long) || (Long) index != nextId) {
-                throw new IllegalArgumentException(
-                        "GraphAr vertex index " + index + " does not match row position " + nextId);
+            if (!selections.isEmpty()) {
+                Object index = rows.value(0, 0);
+                if (!(index instanceof Long) || (Long) index != nextId) {
+                    throw new IllegalArgumentException(
+                            "GraphAr vertex index "
+                                    + index
+                                    + " does not match row position "
+                                    + nextId);
+                }
             }
             Map<String, Object> properties = new LinkedHashMap<>();
             for (int chunk = 0; chunk < selections.size(); chunk++) {
@@ -112,7 +121,8 @@ public final class VertexCursor implements AutoCloseable {
                     properties.put(names.get(column), rows.value(chunk, column + offset));
                 }
             }
-            current = new GraphVertex(nextId++, properties);
+            current = new GraphVertex(nextId, properties, currentLabels());
+            nextId++;
             return true;
         }
         return false;
@@ -150,25 +160,56 @@ public final class VertexCursor implements AutoCloseable {
         }
     }
 
-    private AlignedRows open(Segment segment) throws IOException {
-        List<URI> uris = new ArrayList<>();
-        List<List<String>> columns = new ArrayList<>();
-        for (int index = 0; index < selections.size(); index++) {
-            PropertySelection selection = selections.get(index);
-            uris.add(
-                    DatasetUris.resolve(
-                            datasetRoot,
-                            vertexInfo.getPropertyGroupChunkUri(selection.group, segment.chunk)));
-            if (index == 0) {
-                List<String> leading = new ArrayList<>();
-                leading.add(INDEX_COLUMN);
-                leading.addAll(selection.names);
-                columns.add(leading);
-            } else {
-                columns.add(selection.names);
+    private List<String> currentLabels() {
+        List<String> carried = new ArrayList<>();
+        for (int column = 0; column < labels.size(); column++) {
+            Object value = rows.value(selections.size(), column);
+            if (!(value instanceof Boolean)) {
+                throw new IllegalArgumentException(
+                        "GraphAr label "
+                                + labels.get(column)
+                                + " of vertex "
+                                + nextId
+                                + " must be a boolean, not "
+                                + value
+                                + ".");
+            }
+            if ((Boolean) value) {
+                carried.add(labels.get(column));
             }
         }
-        return AlignedRows.open(physicalReader, uris, columns, segment.range, reports);
+        return carried;
+    }
+
+    private AlignedRows open(Segment segment) throws IOException {
+        List<ChunkReaders.Chunk> chunks = new ArrayList<>();
+        for (int index = 0; index < selections.size(); index++) {
+            PropertySelection selection = selections.get(index);
+            List<String> columns = new ArrayList<>();
+            if (index == 0) {
+                columns.add(INDEX_COLUMN);
+            }
+            columns.addAll(selection.names);
+            chunks.add(
+                    new ChunkReaders.Chunk(
+                            DatasetUris.resolve(
+                                    datasetRoot,
+                                    vertexInfo.getPropertyGroupChunkUri(
+                                            selection.group, segment.chunk)),
+                            selection.group.getFileType(),
+                            ChunkSchemas.vertexProperties(selection.group),
+                            columns));
+        }
+        if (!labels.isEmpty()) {
+            chunks.add(
+                    new ChunkReaders.Chunk(
+                            DatasetUris.resolve(
+                                    datasetRoot, vertexInfo.getLabelChunkUri(segment.chunk)),
+                            FileType.PARQUET,
+                            ChunkSchemas.labels(vertexInfo.getLabels()),
+                            labels));
+        }
+        return AlignedRows.open(readers, chunks, segment.range, reports);
     }
 
     static final class Segment {

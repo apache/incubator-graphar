@@ -35,7 +35,7 @@ import org.apache.graphar.info.Property;
 import org.apache.graphar.info.type.DataType;
 
 /**
- * Checks edge property values against their declared types and serializes records to spill files.
+ * Checks property values against their declared types and serializes edge records to spill files.
  */
 final class EdgeRecordCodec {
     private final List<Property> properties;
@@ -51,16 +51,20 @@ final class EdgeRecordCodec {
     }
 
     void validate(EdgeRecord record) {
-        if (!record.properties().keySet().equals(propertyNames)) {
+        validate(record.properties());
+    }
+
+    void validate(Map<String, Object> values) {
+        if (!values.keySet().equals(propertyNames)) {
             throw new IllegalArgumentException(
-                    "Edge record properties "
-                            + record.properties().keySet()
-                            + " do not match the declared edge properties "
+                    "Record properties "
+                            + values.keySet()
+                            + " do not match the declared properties "
                             + propertyNames
                             + ".");
         }
         for (Property property : properties) {
-            validate(property, record.properties().get(property.getName()));
+            validate(property, values.get(property.getName()));
         }
     }
 
@@ -117,7 +121,7 @@ final class EdgeRecordCodec {
         if (value == null) {
             if (!property.isNullable()) {
                 throw new IllegalArgumentException(
-                        "Edge property '" + property.getName() + "' is null but not nullable.");
+                        "Property '" + property.getName() + "' is null but not nullable.");
             }
             return;
         }
@@ -128,14 +132,14 @@ final class EdgeRecordCodec {
         }
         if (!(value instanceof List<?>)) {
             throw new IllegalArgumentException(
-                    "Edge property '"
+                    "Property '"
                             + property.getName()
                             + "' declares several values and must be a List.");
         }
         for (Object element : (List<?>) value) {
             if (element == null) {
                 throw new IllegalArgumentException(
-                        "Edge property '" + property.getName() + "' has a null list element.");
+                        "Property '" + property.getName() + "' has a null list element.");
             }
             requireScalar(property, type, element);
         }
@@ -168,7 +172,7 @@ final class EdgeRecordCodec {
         }
         if (!accepted) {
             throw new IllegalArgumentException(
-                    "Edge property '"
+                    "Property '"
                             + property.getName()
                             + "' is declared "
                             + type

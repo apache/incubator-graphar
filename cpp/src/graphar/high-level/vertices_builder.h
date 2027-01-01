@@ -260,6 +260,7 @@ class VerticesBuilder {
           "level for VerticesBuilder");
     }
     vertices_.clear();
+    insert_order_.clear();
     num_vertices_ = 0;
     is_saved_ = false;
   }
@@ -268,6 +269,7 @@ class VerticesBuilder {
    */
   void Clear() {
     vertices_.clear();
+    insert_order_.clear();
     num_vertices_ = 0;
     is_saved_ = false;
   }
@@ -344,9 +346,14 @@ class VerticesBuilder {
     v.SetId(start_vertex_index_ + local_index);
     if (local_index >= static_cast<IdType>(vertices_.size())) {
       vertices_.resize(local_index + 1);
+      num_vertices_++;
+      insert_order_.push_back(local_index);
+    } else if (!vertices_[local_index].HasId()) {
+      // filling a previously unassigned slot (a hole), not overwriting
+      num_vertices_++;
+      insert_order_.push_back(local_index);
     }
     vertices_[local_index] = v;
-    num_vertices_++;
     return Status::OK();
   }
 
@@ -366,8 +373,8 @@ class VerticesBuilder {
           "The size of values vector is not equal to the number of vertices.");
     }
 
-    for (size_t i = 0; i < vertices_.size(); i++) {
-      vertices_[i].AddProperty(property, values[i]);
+    for (size_t i = 0; i < insert_order_.size(); i++) {
+      vertices_[insert_order_[i]].AddProperty(property, values[i]);
     }
     return Status::OK();
   }
@@ -398,6 +405,7 @@ class VerticesBuilder {
         writer.WriteVerticesNum(num_vertices_ + start_vertex_index_));
     is_saved_ = true;
     vertices_.clear();
+    insert_order_.clear();
     return Status::OK();
   }
 
@@ -515,6 +523,7 @@ class VerticesBuilder {
   std::shared_ptr<VertexInfo> vertex_info_;
   std::string prefix_;
   std::vector<Vertex> vertices_;
+  std::vector<IdType> insert_order_;
   IdType start_vertex_index_;
   IdType num_vertices_;
   bool is_saved_;

@@ -301,6 +301,21 @@ public class VertexInfo {
                 .resolve("chunk" + chunkIndex);
     }
 
+    /**
+     * Returns the chunk that holds one boolean column per label for a vertex chunk. Label chunks
+     * are always Parquet files.
+     *
+     * @param chunkIndex the vertex chunk index
+     * @return the label chunk URI
+     * @throws IllegalStateException if this vertex type has no labels
+     */
+    public URI getLabelChunkUri(long chunkIndex) {
+        if (labels.isEmpty()) {
+            throw new IllegalStateException("Vertex type " + type + " has no labels.");
+        }
+        return UriUtils.asDirectoryUri(getBaseUri()).resolve("labels/chunk" + chunkIndex);
+    }
+
     public URI getVerticesNumFileUri() {
         return UriUtils.asDirectoryUri(getBaseUri()).resolve("vertex_count");
     }

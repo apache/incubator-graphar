@@ -24,37 +24,34 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import org.apache.graphar.core.ChunkMath;
 import org.apache.graphar.info.VertexInfo;
-import org.apache.graphar.io.PhysicalReader;
 import org.apache.graphar.io.RowRange;
 import org.apache.graphar.storage.Storage;
 
 /**
  * Reads one GraphAr vertex type. The property groups of a vertex chunk are aligned by row position,
  * so a range of vertex indices is translated into the row range of each touched chunk and requested
- * from only the property group chunks that hold a selected property.
+ * from only the property group chunks that hold a selected property, and from the label chunks when
+ * labels are selected.
  */
 public final class VertexReader {
     private final VertexInfo vertexInfo;
     private final URI datasetRoot;
     private final Storage storage;
-    private final PhysicalReader physicalReader;
+    private final ChunkReaders readers;
 
-    VertexReader(
-            VertexInfo vertexInfo,
-            URI datasetRoot,
-            Storage storage,
-            PhysicalReader physicalReader) {
+    VertexReader(VertexInfo vertexInfo, URI datasetRoot, Storage storage, ChunkReaders readers) {
         this.vertexInfo = Objects.requireNonNull(vertexInfo, "Vertex info cannot be null.");
         this.datasetRoot = DatasetUris.directory(datasetRoot);
         this.storage = Objects.requireNonNull(storage, "Storage cannot be null.");
-        this.physicalReader =
-                Objects.requireNonNull(physicalReader, "Physical reader cannot be null.");
+        this.readers = Objects.requireNonNull(readers, "Physical readers cannot be null.");
     }
 
     /**
@@ -104,8 +101,28 @@ public final class VertexReader {
      */
     public VertexCursor scan(long begin, long endExclusive, Collection<String> properties)
             throws IOException {
+        return scan(begin, endExclusive, properties, List.of());
+    }
+
+    /**
+     * Opens a cursor over the vertices of a half-open index range with the requested properties and
+     * labels. {@link GraphVertex#labels()} then returns the requested labels that a vertex carries.
+     *
+     * @param begin the first vertex ID, inclusive
+     * @param endExclusive the vertex ID after the last one
+     * @param properties the vertex property names to read; may be empty
+     * @param labels the labels to read, for example {@code vertexInfo().getLabels()}; may be empty
+     * @return the vertex cursor
+     * @throws IOException if the count file cannot be read
+     * @throws IllegalArgumentException if the range is negative, reversed or beyond the vertex
+     *     count, or if a property or label is blank, duplicated or undeclared
+     */
+    public VertexCursor scan(
+            long begin, long endExclusive, Collection<String> properties, Collection<String> labels)
+            throws IOException {
         List<PropertySelection> selections =
                 PropertySelection.select(vertexInfo.getPropertyGroups(), properties);
+        List<String> selectedLabels = selectLabels(labels);
         long count = vertexCount();
         if (begin < 0 || endExclusive < begin || endExclusive > count) {
             throw new IllegalArgumentException(
@@ -119,12 +136,39 @@ public final class VertexReader {
                             + vertexInfo.getType()
                             + ".");
         }
-        return open(begin, endExclusive, selections);
+        return open(begin, endExclusive, selections, selectedLabels);
     }
 
-    private VertexCursor open(long begin, long endExclusive, List<PropertySelection> selections) {
+    private List<String> selectLabels(Collection<String> labels) {
+        Objects.requireNonNull(labels, "Selected labels cannot be null.");
+        Set<String> requested = new LinkedHashSet<>();
+        for (String label : labels) {
+            if (label == null || label.isBlank()) {
+                throw new IllegalArgumentException("Selected labels cannot be blank.");
+            }
+            if (!requested.add(label)) {
+                throw new IllegalArgumentException("Selected label is duplicated: " + label);
+            }
+        }
+        List<String> declared = new ArrayList<>();
+        for (String label : vertexInfo.getLabels()) {
+            if (requested.remove(label)) {
+                declared.add(label);
+            }
+        }
+        if (!requested.isEmpty()) {
+            throw new IllegalArgumentException("Undeclared labels: " + requested);
+        }
+        return declared;
+    }
+
+    private VertexCursor open(
+            long begin,
+            long endExclusive,
+            List<PropertySelection> selections,
+            List<String> labels) {
         List<VertexCursor.Segment> segments = new ArrayList<>();
-        if (!selections.isEmpty() && begin < endExclusive) {
+        if (!(selections.isEmpty() && labels.isEmpty()) && begin < endExclusive) {
             long chunkSize = vertexInfo.getChunkSize();
             long lastChunk = ChunkMath.chunkIndex(endExclusive - 1, chunkSize);
             for (long chunk = ChunkMath.chunkIndex(begin, chunkSize); chunk <= lastChunk; chunk++) {
@@ -135,7 +179,14 @@ public final class VertexReader {
             }
         }
         return new VertexCursor(
-                vertexInfo, datasetRoot, physicalReader, segments, selections, begin, endExclusive);
+                vertexInfo,
+                datasetRoot,
+                readers,
+                segments,
+                selections,
+                labels,
+                begin,
+                endExclusive);
     }
 
     /**
@@ -158,6 +209,27 @@ public final class VertexReader {
                 throw new IllegalArgumentException("Vertex ID is not below the vertex count.");
             }
             return cursor.vertex().properties();
+        }
+    }
+
+    /**
+     * Reads every label that one vertex carries through a one-row range.
+     *
+     * @param vertexId the vertex ID
+     * @return the label names in declaration order; empty if the vertex type declares none
+     * @throws IOException if a chunk cannot be read
+     * @throws IllegalArgumentException if the ID is negative or not below the vertex count
+     */
+    public Set<String> labels(long vertexId) throws IOException {
+        if (vertexId < 0) {
+            throw new IllegalArgumentException("Vertex ID cannot be negative: " + vertexId);
+        }
+        try (VertexCursor cursor =
+                scan(vertexId, Math.addExact(vertexId, 1), List.of(), vertexInfo.getLabels())) {
+            if (!cursor.next()) {
+                throw new IllegalArgumentException("Vertex ID is not below the vertex count.");
+            }
+            return cursor.vertex().labels();
         }
     }
 
@@ -201,7 +273,7 @@ public final class VertexReader {
                 selected.pollFirst();
                 end++;
             }
-            try (VertexCursor cursor = open(begin, end, selections)) {
+            try (VertexCursor cursor = open(begin, end, selections, List.of())) {
                 while (cursor.next()) {
                     result.put(cursor.vertex().id(), cursor.vertex().properties());
                 }

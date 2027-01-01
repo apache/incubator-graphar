@@ -18,7 +18,10 @@
  */
 
 #include <exception>
+#include <filesystem>
 #include <optional>
+#include <string_view>
+#include <system_error>  // NOLINT(build/c++11)
 #include <unordered_set>
 #include <utility>
 
@@ -1133,6 +1136,92 @@ Status EdgeInfo::Save(const std::string& path) const {
 
 namespace {
 
+bool IsGraphUri(const std::string& path) {
+  return path.find("://") != std::string::npos || path.rfind("file:/", 0) == 0;
+}
+
+// Check before resolving local paths so a missing slash cannot turn an S3
+// URI into a local filename. An explicit "./" still selects a local path.
+Status ValidateS3Uri(std::string_view path) {
+  const auto colon = path.find(':');
+  if (colon == std::string_view::npos) {
+    return Status::OK();
+  }
+  const auto scheme = path.substr(0, colon);
+  if (scheme != "s3" && scheme != "s3a" && scheme != "s3n") {
+    return Status::OK();
+  }
+  if (path.substr(colon, 3) != "://") {
+    return Status::Invalid(
+        "Invalid S3 URI: expected '://' after the scheme name");
+  }
+  path.remove_prefix(colon + 3);
+  if (path.empty() || path.find_first_of("/?#") == 0) {
+    return Status::Invalid("Invalid S3 URI: missing bucket name");
+  }
+  return Status::OK();
+}
+
+// Arrow needs an absolute local path before it can open the graph metadata.
+Result<std::string> AbsoluteGraphLocation(const std::string& location) {
+  GAR_RETURN_NOT_OK(ValidateS3Uri(location));
+  if (IsGraphUri(location) || std::filesystem::path(location).is_absolute()) {
+    return location;
+  }
+  std::error_code error;
+  auto path =
+      std::filesystem::absolute(location.empty() ? "." : location, error);
+  if (error) {
+    return Status::IOError("Failed to resolve ", location, ": ",
+                           error.message());
+  }
+  // Resolve the directory, keeping the YAML filename (possibly a symlink).
+  auto parent = std::filesystem::weakly_canonical(path.parent_path(), error);
+  return error ? path.generic_string()
+               : (parent / path.filename()).generic_string();
+}
+
+// Resolve only the path component, keeping the authority and any filesystem
+// options (e.g. the S3 endpoint) intact.
+std::string ResolveGraphPrefix(const std::string& directory,
+                               const std::string& prefix) {
+  const bool relative =
+      !IsGraphUri(prefix) && std::filesystem::path(prefix).is_relative();
+  const auto& base = relative ? directory : prefix;
+  const auto suffix =
+      IsGraphUri(base) ? base.find_first_of("?#") : std::string::npos;
+  auto path = base.substr(0, suffix);
+  if (relative && !prefix.empty()) {
+    size_t start = 0;
+    if (IsGraphUri(path)) {
+      const auto scheme = path.find("://");
+      start = scheme == std::string::npos ? path.find('/')
+                                          : path.find('/', scheme + 3);
+      if (start == std::string::npos) {
+        start = path.size();
+        path += '/';
+      }
+    }
+    auto joined = std::filesystem::path(path.substr(start)) / prefix;
+    // A local symlink followed by ".." must be traversed before taking
+    // the parent. Remote paths must never be resolved on the local host.
+    if (!IsGraphUri(path) || path.rfind("file:/", 0) == 0) {
+      std::error_code error;
+      auto resolved = std::filesystem::weakly_canonical(joined, error);
+      if (!error) {
+        joined = std::move(resolved);
+      }
+    } else {
+      joined = joined.lexically_normal();
+    }
+    path = path.substr(0, start) + joined.generic_string();
+  }
+  if (path.empty() || path.back() != '/') {
+    path += '/';
+  }
+  return suffix == std::string::npos ? path : path + base.substr(suffix);
+}
+
 static Result<std::shared_ptr<GraphInfo>> ConstructGraphInfo(
     std::shared_ptr<Yaml> graph_meta, const std::string& default_name,
     const std::string& default_prefix, const std::shared_ptr<FileSystem> fs,
@@ -1144,6 +1233,7 @@ static Result<std::shared_ptr<GraphInfo>> ConstructGraphInfo(
   }
   if (!graph_meta->operator[]("prefix").IsNone()) {
     prefix = graph_meta->operator[]("prefix").As<std::string>();
+    GAR_RETURN_NOT_OK(ValidateS3Uri(prefix));
   }
   std::shared_ptr<const InfoVersion> version = nullptr;
   if (!graph_meta->operator[]("version").IsNone()) {
@@ -1231,6 +1321,25 @@ class GraphInfo::Impl {
     }
   }
 
+  static Result<std::shared_ptr<GraphInfo>> Load(
+      const std::shared_ptr<Yaml>& meta, const std::string& directory,
+      const std::shared_ptr<FileSystem>& fs, const std::string& no_url_path) {
+    GAR_ASSIGN_OR_RAISE(auto graph, ConstructGraphInfo(meta, "graph", directory,
+                                                       fs, no_url_path));
+    auto& info = *graph->impl_;
+    info.resolved_prefix_ = ResolveGraphPrefix(directory, info.prefix_);
+    return graph;
+  }
+
+  std::shared_ptr<GraphInfo> WithInfos(VertexInfoVector vertices,
+                                       EdgeInfoVector edges) const {
+    auto graph = std::make_shared<GraphInfo>(name_, std::move(vertices),
+                                             std::move(edges), labels_, prefix_,
+                                             version_, extra_info_);
+    graph->impl_->resolved_prefix_ = resolved_prefix_;
+    return graph;
+  }
+
   bool is_validated() const noexcept {
     if (name_.empty() || prefix_.empty()) {
       return false;
@@ -1256,7 +1365,9 @@ class GraphInfo::Impl {
   VertexInfoVector vertex_infos_;
   EdgeInfoVector edge_infos_;
   std::vector<std::string> labels_;
+  // Keep the YAML spelling for Dump/Save, including relative paths.
   std::string prefix_;
+  std::string resolved_prefix_ = prefix_;
   std::shared_ptr<const InfoVersion> version_;
   std::unordered_map<std::string, std::string> extra_info_;
   std::unordered_map<std::string, size_t> vtype_to_index_;
@@ -1279,7 +1390,9 @@ const std::vector<std::string>& GraphInfo::GetLabels() const {
   return impl_->labels_;
 }
 
-const std::string& GraphInfo::GetPrefix() const { return impl_->prefix_; }
+const std::string& GraphInfo::GetPrefix() const {
+  return impl_->resolved_prefix_;
+}
 
 const std::shared_ptr<const InfoVersion>& GraphInfo::version() const {
   return impl_->version_;
@@ -1353,9 +1466,8 @@ Result<std::shared_ptr<GraphInfo>> GraphInfo::AddVertex(
   if (GetVertexInfoIndex(vertex_info->GetType()).has_value()) {
     return Status::Invalid("vertex info already exists");
   }
-  return std::make_shared<GraphInfo>(
-      impl_->name_, AddVectorElement(impl_->vertex_infos_, vertex_info),
-      impl_->edge_infos_, impl_->labels_, impl_->prefix_, impl_->version_);
+  return impl_->WithInfos(AddVectorElement(impl_->vertex_infos_, vertex_info),
+                          impl_->edge_infos_);
 }
 
 Result<std::shared_ptr<GraphInfo>> GraphInfo::RemoveVertex(
@@ -1367,10 +1479,9 @@ Result<std::shared_ptr<GraphInfo>> GraphInfo::RemoveVertex(
   if (!idx.has_value()) {
     return Status::Invalid("vertex info not found");
   }
-  return std::make_shared<GraphInfo>(
-      impl_->name_, RemoveVectorElement(impl_->vertex_infos_, idx.value()),
-      impl_->edge_infos_, impl_->labels_, impl_->prefix_, impl_->version_,
-      impl_->extra_info_);
+  return impl_->WithInfos(
+      RemoveVectorElement(impl_->vertex_infos_, idx.value()),
+      impl_->edge_infos_);
 }
 
 Result<std::shared_ptr<GraphInfo>> GraphInfo::AddEdge(
@@ -1383,10 +1494,8 @@ Result<std::shared_ptr<GraphInfo>> GraphInfo::AddEdge(
           .has_value()) {
     return Status::Invalid("edge info already exists");
   }
-  return std::make_shared<GraphInfo>(
-      impl_->name_, impl_->vertex_infos_,
-      AddVectorElement(impl_->edge_infos_, edge_info), impl_->labels_,
-      impl_->prefix_, impl_->version_);
+  return impl_->WithInfos(impl_->vertex_infos_,
+                          AddVectorElement(impl_->edge_infos_, edge_info));
 }
 
 Result<std::shared_ptr<GraphInfo>> GraphInfo::RemoveEdge(
@@ -1399,10 +1508,8 @@ Result<std::shared_ptr<GraphInfo>> GraphInfo::RemoveEdge(
   if (!idx.has_value()) {
     return Status::Invalid("edge info not found");
   }
-  return std::make_shared<GraphInfo>(
-      impl_->name_, impl_->vertex_infos_,
-      RemoveVectorElement(impl_->edge_infos_, idx.value()), impl_->labels_,
-      impl_->prefix_, impl_->version_, impl_->extra_info_);
+  return impl_->WithInfos(impl_->vertex_infos_,
+                          RemoveVectorElement(impl_->edge_infos_, idx.value()));
 }
 
 std::shared_ptr<GraphInfo> CreateGraphInfo(
@@ -1417,30 +1524,28 @@ std::shared_ptr<GraphInfo> CreateGraphInfo(
                                      prefix, version, extra_info);
 }
 
-Result<std::shared_ptr<GraphInfo>> GraphInfo::Load(const std::string& path) {
+Result<std::shared_ptr<GraphInfo>> GraphInfo::Load(
+    const std::string& location) {
+  GAR_ASSIGN_OR_RAISE(auto path, AbsoluteGraphLocation(location));
   std::string no_url_path;
   GAR_ASSIGN_OR_RAISE(auto fs, FileSystemFromUriOrPath(path, &no_url_path));
   GAR_ASSIGN_OR_RAISE(auto yaml_content,
                       fs->ReadFileToValue<std::string>(no_url_path));
   GAR_ASSIGN_OR_RAISE(auto graph_meta, Yaml::Load(yaml_content));
-  std::string default_name = "graph";
   std::string default_prefix = util::PathToDirectory(path);
   no_url_path = util::PathToDirectory(no_url_path);
-  return ConstructGraphInfo(graph_meta, default_name, default_prefix, fs,
-                            no_url_path);
+  return Impl::Load(graph_meta, default_prefix, fs, no_url_path);
 }
 
 Result<std::shared_ptr<GraphInfo>> GraphInfo::Load(
     const std::string& input, const std::string& relative_location) {
   GAR_ASSIGN_OR_RAISE(auto graph_meta, Yaml::Load(input));
-  std::string default_name = "graph";
-  std::string default_prefix =
-      relative_location;  // default chunk file prefix is relative location
+  GAR_ASSIGN_OR_RAISE(auto location, AbsoluteGraphLocation(relative_location));
+  auto default_prefix = ResolveGraphPrefix(location, "");
   std::string no_url_path;
   GAR_ASSIGN_OR_RAISE(auto fs,
-                      FileSystemFromUriOrPath(relative_location, &no_url_path));
-  return ConstructGraphInfo(graph_meta, default_name, default_prefix, fs,
-                            no_url_path);
+                      FileSystemFromUriOrPath(default_prefix, &no_url_path));
+  return Impl::Load(graph_meta, default_prefix, fs, no_url_path);
 }
 
 Result<std::string> GraphInfo::Dump() const {

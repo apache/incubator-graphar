@@ -299,6 +299,18 @@ struct ValueGetter<std::string> {
   static std::string Value(const void* data, int64_t offset);
 };
 
+/**
+ * @brief The value getter for boolean.
+ *
+ * The values of a boolean array are bit-packed instead of stored as a plain
+ * bool array, so the data passed in is the arrow::BooleanArray itself, which
+ * is also what GetArrowArrayData returns for a boolean array.
+ */
+template <>
+struct ValueGetter<bool> {
+  static bool Value(const void* data, int64_t offset);
+};
+
 static arrow::Status OpenParquetArrowReader(
     const std::string& file_path, arrow::MemoryPool* pool,
     std::unique_ptr<parquet::arrow::FileReader>* parquet_reader) {

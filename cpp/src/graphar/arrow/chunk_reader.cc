@@ -161,6 +161,32 @@ Status CastTableWithSchema(const std::shared_ptr<arrow::Table>& table,
   *out_table = arrow::Table::Make(new_schema, columns);
   return Status::OK();
 }
+
+// Commit a resolved edge chunk position into Arrow reader state. The cached
+// table is dropped when the reader moves to another chunk; `chunk_changed`
+// lets callers force an invalidation that the position alone cannot express.
+void CommitArrowEdgeChunkPosition(IdType* vertex_chunk_index,
+                                  IdType* chunk_index, IdType* chunk_num,
+                                  IdType* seek_offset,
+                                  std::shared_ptr<arrow::Table>* chunk_table,
+                                  const util::EdgeChunkPosition& next,
+                                  bool chunk_changed = false) {
+  if (chunk_changed || *vertex_chunk_index != next.vertex_chunk_index ||
+      *chunk_index != next.chunk_index) {
+    chunk_table->reset();
+  }
+  util::CommitEdgeChunkPosition(vertex_chunk_index, chunk_index, chunk_num,
+                                next, seek_offset);
+}
+
+void CommitArrowChunkPosition(IdType* chunk_index, IdType* seek_id,
+                              std::shared_ptr<arrow::Table>* chunk_table,
+                              const util::ChunkPosition& next) {
+  if (*chunk_index != next.chunk_index) {
+    chunk_table->reset();
+  }
+  util::CommitChunkPosition(chunk_index, next, seek_id);
+}
 }  // namespace
 
 VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
@@ -219,43 +245,35 @@ VertexPropertyArrowChunkReader::VertexPropertyArrowChunkReader(
 }
 
 Status VertexPropertyArrowChunkReader::seek(IdType id) {
-  if (id < 0 || id >= vertex_num_) {
-    return Status::IndexError("Internal vertex id ", id, " is out of range [0,",
-                              vertex_num_, ") of vertex ",
-                              vertex_info_->GetType());
-  }
-  seek_id_ = id;
-  IdType pre_chunk_index = chunk_index_;
-  chunk_index_ = id / vertex_info_->GetChunkSize();
-  if (chunk_index_ != pre_chunk_index) {
-    // TODO(@acezen): use a cache to avoid reloading the same chunk, could use
-    //  a LRU cache.
-    chunk_table_.reset();
-  }
+  util::ChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveChunkSeek(
+      id, vertex_info_->GetChunkSize(), chunk_num_, "internal vertex id",
+      " of vertex " + vertex_info_->GetType() + ".", &next, vertex_num_));
+  CommitArrowChunkPosition(&chunk_index_, &seek_id_, &chunk_table_, next);
   return Status::OK();
 }
 
 Result<std::shared_ptr<arrow::Table>>
 VertexPropertyArrowChunkReader::GetChunkV2() {
-  if (property_group_->GetFileType() != FileType::PARQUET) {
+  if (property_group_->GetFileType() != FileType::PARQUET ||
+      filter_options_.filter != nullptr) {
     return GetChunkV1();
   }
+  GAR_RETURN_NOT_OK(util::CheckFilterOptions(filter_options_, property_group_));
   if (chunk_table_ == nullptr) {
     GAR_ASSIGN_OR_RAISE(
         auto chunk_file_path,
         vertex_info_->GetFilePath(property_group_, chunk_index_));
-    std::vector<std::string> property_names;
-    if (!filter_options_.columns && !property_names_.empty()) {
-      property_names = property_names_;
-    } else {
+    std::vector<std::string> property_names = property_names_;
+    if (filter_options_.columns) {
+      property_names = filter_options_.columns.value().get();
       if (!property_names_.empty()) {
-        for (const auto& col : filter_options_.columns.value().get()) {
+        for (const auto& col : property_names) {
           if (std::find(property_names_.begin(), property_names_.end(), col) ==
               property_names_.end()) {
             return Status::Invalid("Column ", col,
                                    " is not in select properties.");
           }
-          property_names.push_back(col);
         }
       }
     }
@@ -358,23 +376,23 @@ VertexPropertyArrowChunkReader::GetLabelChunk() {
 }
 
 Status VertexPropertyArrowChunkReader::next_chunk() {
-  if (++chunk_index_ >= chunk_num_) {
-    return Status::IndexError(
-        "vertex chunk index ", chunk_index_, " is out-of-bounds for vertex ",
-        vertex_info_->GetType(), " chunk num ", chunk_num_);
-  }
-  seek_id_ = chunk_index_ * vertex_info_->GetChunkSize();
-  chunk_table_.reset();
-
+  util::ChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveNextChunkPosition(
+      {chunk_index_, chunk_num_, seek_id_}, vertex_info_->GetChunkSize(),
+      " of vertex " + vertex_info_->GetType() + ".", &next));
+  CommitArrowChunkPosition(&chunk_index_, &seek_id_, &chunk_table_, next);
   return Status::OK();
 }
 
 void VertexPropertyArrowChunkReader::Filter(util::Filter filter) {
   filter_options_.filter = filter;
+  // The cached chunk was read with the previous options.
+  chunk_table_.reset();
 }
 
 void VertexPropertyArrowChunkReader::Select(util::ColumnNames column_names) {
   filter_options_.columns = column_names;
+  chunk_table_.reset();
 }
 
 Result<std::shared_ptr<VertexPropertyArrowChunkReader>>
@@ -579,87 +597,32 @@ AdjListArrowChunkReader& AdjListArrowChunkReader::operator=(
 }
 
 Status AdjListArrowChunkReader::seek_src(IdType id) {
-  if (adj_list_type_ != AdjListType::unordered_by_source &&
-      adj_list_type_ != AdjListType::ordered_by_source) {
-    return Status::Invalid("The seek_src operation is invalid in edge ",
-                           edge_info_->GetEdgeType(), " reader with ",
-                           AdjListTypeToString(adj_list_type_), " type.");
-  }
-
-  IdType new_vertex_chunk_index = id / edge_info_->GetSrcChunkSize();
-  if (new_vertex_chunk_index >= vertex_chunk_num_) {
-    return Status::IndexError(
-        "The source internal id ", id, " is out of range [0,",
-        edge_info_->GetSrcChunkSize() * vertex_chunk_num_, ") of edge ",
-        edge_info_->GetEdgeType(), " reader.");
-  }
-  if (chunk_num_ < 0 || vertex_chunk_index_ != new_vertex_chunk_index) {
-    // initialize or update chunk_num_
-    vertex_chunk_index_ = new_vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-
-  if (adj_list_type_ == AdjListType::unordered_by_source) {
-    return seek(0);  // start from first chunk
-  } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
-    return seek(range.first);
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
+      edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
+      vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
 Status AdjListArrowChunkReader::seek_dst(IdType id) {
-  if (adj_list_type_ != AdjListType::unordered_by_dest &&
-      adj_list_type_ != AdjListType::ordered_by_dest) {
-    return Status::Invalid("The seek_dst operation is invalid in edge ",
-                           edge_info_->GetEdgeType(), " reader with ",
-                           AdjListTypeToString(adj_list_type_), " type.");
-  }
-
-  IdType new_vertex_chunk_index = id / edge_info_->GetDstChunkSize();
-  if (new_vertex_chunk_index >= vertex_chunk_num_) {
-    return Status::IndexError(
-        "The destination internal id ", id, " is out of range [0,",
-        edge_info_->GetDstChunkSize() * vertex_chunk_num_, ") of edge ",
-        edge_info_->GetEdgeType(), " reader.");
-  }
-  if (chunk_num_ < 0 || vertex_chunk_index_ != new_vertex_chunk_index) {
-    // initialize or update chunk_num_
-    vertex_chunk_index_ = new_vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-
-  if (adj_list_type_ == AdjListType::unordered_by_dest) {
-    return seek(0);  // start from the first chunk
-  } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
-    return seek(range.first);
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
+      edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
+      vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
+  return Status::OK();
 }
 
 Status AdjListArrowChunkReader::seek(IdType offset) {
-  seek_offset_ = offset;
-  IdType pre_chunk_index = chunk_index_;
-  chunk_index_ = offset / edge_info_->GetChunkSize();
-  if (chunk_index_ != pre_chunk_index) {
-    chunk_table_.reset();
-  }
-  if (chunk_num_ < 0) {
-    // initialize chunk_num_
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  if (chunk_index_ >= chunk_num_) {
-    return Status::IndexError("The edge offset ", offset,
-                              " is out of range [0,",
-                              edge_info_->GetChunkSize() * chunk_num_,
-                              "), edge type: ", edge_info_->GetEdgeType());
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(
+      util::ResolveEdgeOffsetSeek(edge_info_, adj_list_type_, prefix_, offset,
+                                  vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
@@ -684,38 +647,28 @@ Result<std::shared_ptr<arrow::Table>> AdjListArrowChunkReader::GetChunk() {
 }
 
 Status AdjListArrowChunkReader::next_chunk() {
-  ++chunk_index_;
-  if (chunk_num_ < 0) {
-    // initialize chunk_num_
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  while (chunk_index_ >= chunk_num_) {
-    ++vertex_chunk_index_;
-    if (vertex_chunk_index_ >= vertex_chunk_num_) {
-      return Status::IndexError("vertex chunk index ", vertex_chunk_index_,
-                                " is out-of-bounds for vertex chunk num ",
-                                vertex_chunk_num_);
-    }
-    chunk_index_ = 0;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  seek_offset_ = chunk_index_ * edge_info_->GetChunkSize();
-  chunk_table_.reset();
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveNextEdgeChunkPosition(
+      edge_info_, adj_list_type_, prefix_,
+      {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
+      &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
 Status AdjListArrowChunkReader::seek_chunk_index(IdType vertex_chunk_index,
                                                  IdType chunk_index) {
-  if (chunk_num_ < 0 || vertex_chunk_index_ != vertex_chunk_index) {
-    vertex_chunk_index_ = vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-  if (chunk_index_ != chunk_index) {
-    chunk_index_ = chunk_index;
-    seek_offset_ = chunk_index * edge_info_->GetChunkSize();
-    chunk_table_.reset();
-  }
+  bool chunk_changed = false;
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveEdgeChunkIndexSeek(
+      edge_info_, adj_list_type_, prefix_, vertex_chunk_index, chunk_index,
+      vertex_chunk_num_,
+      {vertex_chunk_index_, chunk_index_, chunk_num_, seek_offset_}, "",
+      &chunk_changed, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next,
+                               chunk_changed);
   return Status::OK();
 }
 
@@ -760,13 +713,6 @@ Result<std::shared_ptr<AdjListArrowChunkReader>> AdjListArrowChunkReader::Make(
   return Make(edge_info, adj_list_type, graph_info->GetPrefix());
 }
 
-Status AdjListArrowChunkReader::initOrUpdateEdgeChunkNum() {
-  GAR_ASSIGN_OR_RAISE(chunk_num_,
-                      util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
-                                            vertex_chunk_index_));
-  return Status::OK();
-}
-
 AdjListOffsetArrowChunkReader::AdjListOffsetArrowChunkReader(
     const std::shared_ptr<EdgeInfo>& edge_info, AdjListType adj_list_type,
     const std::string& prefix)
@@ -798,19 +744,13 @@ AdjListOffsetArrowChunkReader::AdjListOffsetArrowChunkReader(
 }
 
 Status AdjListOffsetArrowChunkReader::seek(IdType id) {
-  seek_id_ = id;
-  IdType pre_chunk_index = chunk_index_;
-  chunk_index_ = id / vertex_chunk_size_;
-  if (chunk_index_ != pre_chunk_index) {
-    chunk_table_.reset();
-  }
-  if (chunk_index_ >= vertex_chunk_num_) {
-    return Status::IndexError("Internal vertex id ", id, "is out of range [0,",
-                              vertex_chunk_num_ * vertex_chunk_size_,
-                              "), of edge ", edge_info_->GetEdgeType(),
-                              " of adj list type ",
-                              AdjListTypeToString(adj_list_type_), ".");
-  }
+  util::ChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveChunkSeek(
+      id, vertex_chunk_size_, vertex_chunk_num_, "internal vertex id",
+      ", of edge " + edge_info_->GetEdgeType() + " of adj list type " +
+          AdjListTypeToString(adj_list_type_) + ".",
+      &next));
+  CommitArrowChunkPosition(&chunk_index_, &seek_id_, &chunk_table_, next);
   return Status::OK();
 }
 
@@ -865,16 +805,13 @@ Result<std::vector<IdType>> AdjListOffsetArrowChunkReader::GetDegrees(
 }
 
 Status AdjListOffsetArrowChunkReader::next_chunk() {
-  if (++chunk_index_ >= vertex_chunk_num_) {
-    return Status::IndexError("vertex chunk index ", chunk_index_,
-                              " is out-of-bounds for vertex chunk num ",
-                              vertex_chunk_num_, " of edge ",
-                              edge_info_->GetEdgeType(), " of adj list type ",
-                              AdjListTypeToString(adj_list_type_), ".");
-  }
-  seek_id_ = chunk_index_ * vertex_chunk_size_;
-  chunk_table_.reset();
-
+  util::ChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveNextChunkPosition(
+      {chunk_index_, vertex_chunk_num_, seek_id_}, vertex_chunk_size_,
+      " of edge " + edge_info_->GetEdgeType() + " of adj list type " +
+          AdjListTypeToString(adj_list_type_) + ".",
+      &next));
+  CommitArrowChunkPosition(&chunk_index_, &seek_id_, &chunk_table_, next);
   return Status::OK();
 }
 
@@ -971,85 +908,32 @@ AdjListPropertyArrowChunkReader& AdjListPropertyArrowChunkReader::operator=(
 }
 
 Status AdjListPropertyArrowChunkReader::seek_src(IdType id) {
-  if (adj_list_type_ != AdjListType::unordered_by_source &&
-      adj_list_type_ != AdjListType::ordered_by_source) {
-    return Status::Invalid("The seek_src operation is invalid in edge ",
-                           edge_info_->GetEdgeType(), " reader with ",
-                           AdjListTypeToString(adj_list_type_), " type.");
-  }
-
-  IdType new_vertex_chunk_index = id / edge_info_->GetSrcChunkSize();
-  if (new_vertex_chunk_index >= vertex_chunk_num_) {
-    return Status::IndexError(
-        "The source internal id ", id, " is out of range [0,",
-        edge_info_->GetSrcChunkSize() * vertex_chunk_num_, ") of edge ",
-        edge_info_->GetEdgeType(), " reader.");
-  }
-  if (chunk_num_ < 0 || vertex_chunk_index_ != new_vertex_chunk_index) {
-    vertex_chunk_index_ = new_vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-
-  if (adj_list_type_ == AdjListType::unordered_by_source) {
-    return seek(0);  // start from first chunk
-  } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
-    return seek(range.first);
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
+      edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/true,
+      vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
 Status AdjListPropertyArrowChunkReader::seek_dst(IdType id) {
-  if (adj_list_type_ != AdjListType::unordered_by_dest &&
-      adj_list_type_ != AdjListType::ordered_by_dest) {
-    return Status::Invalid("The seek_dst operation is invalid in edge ",
-                           edge_info_->GetEdgeType(), " reader with ",
-                           AdjListTypeToString(adj_list_type_), " type.");
-  }
-
-  IdType new_vertex_chunk_index = id / edge_info_->GetDstChunkSize();
-  if (new_vertex_chunk_index >= vertex_chunk_num_) {
-    return Status::IndexError(
-        "The destination internal id ", id, " is out of range [0,",
-        edge_info_->GetDstChunkSize() * vertex_chunk_num_, ") of edge ",
-        edge_info_->GetEdgeType(), " reader.");
-  }
-  if (chunk_num_ < 0 || vertex_chunk_index_ != new_vertex_chunk_index) {
-    vertex_chunk_index_ = new_vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-
-  if (adj_list_type_ == AdjListType::unordered_by_dest) {
-    return seek(0);  // start from the first chunk
-  } else {
-    GAR_ASSIGN_OR_RAISE(auto range,
-                        util::GetAdjListOffsetOfVertex(edge_info_, prefix_,
-                                                       adj_list_type_, id));
-    return seek(range.first);
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveVertexSeek(
+      edge_info_, adj_list_type_, prefix_, id, /*seek_src=*/false,
+      vertex_chunk_num_, vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
+  return Status::OK();
 }
 
 Status AdjListPropertyArrowChunkReader::seek(IdType offset) {
-  IdType pre_chunk_index = chunk_index_;
-  seek_offset_ = offset;
-  chunk_index_ = offset / edge_info_->GetChunkSize();
-  if (chunk_index_ != pre_chunk_index) {
-    chunk_table_.reset();
-  }
-  if (chunk_num_ < 0) {
-    // initialize chunk_num_
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  if (chunk_index_ >= chunk_num_) {
-    return Status::IndexError("The edge offset ", offset,
-                              " is out of range [0,",
-                              edge_info_->GetChunkSize() * chunk_num_,
-                              "), edge type: ", edge_info_->GetEdgeType());
-  }
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(
+      util::ResolveEdgeOffsetSeek(edge_info_, adj_list_type_, prefix_, offset,
+                                  vertex_chunk_index_, chunk_num_, &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
@@ -1083,50 +967,41 @@ AdjListPropertyArrowChunkReader::GetChunk() {
 }
 
 Status AdjListPropertyArrowChunkReader::next_chunk() {
-  ++chunk_index_;
-  if (chunk_num_ < 0) {
-    // initialize chunk_num_
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  while (chunk_index_ >= chunk_num_) {
-    ++vertex_chunk_index_;
-    if (vertex_chunk_index_ >= vertex_chunk_num_) {
-      return Status::IndexError("vertex chunk index ", vertex_chunk_index_,
-                                " is out-of-bounds for vertex chunk num ",
-                                vertex_chunk_num_, " of edge ",
-                                edge_info_->GetEdgeType(), " of adj list type ",
-                                AdjListTypeToString(adj_list_type_),
-                                ", property group ", property_group_, ".");
-    }
-    chunk_index_ = 0;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-  }
-  seek_offset_ = chunk_index_ * edge_info_->GetChunkSize();
-  chunk_table_.reset();
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveNextEdgeChunkPosition(
+      edge_info_, adj_list_type_, prefix_,
+      {vertex_chunk_index_, chunk_index_, chunk_num_}, vertex_chunk_num_,
+      &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next);
   return Status::OK();
 }
 
 Status AdjListPropertyArrowChunkReader::seek_chunk_index(
     IdType vertex_chunk_index, IdType chunk_index) {
-  if (chunk_num_ < 0 || vertex_chunk_index_ != vertex_chunk_index) {
-    vertex_chunk_index_ = vertex_chunk_index;
-    GAR_RETURN_NOT_OK(initOrUpdateEdgeChunkNum());
-    chunk_table_.reset();
-  }
-  if (chunk_index_ != chunk_index) {
-    chunk_index_ = chunk_index;
-    seek_offset_ = chunk_index * edge_info_->GetChunkSize();
-    chunk_table_.reset();
-  }
+  bool chunk_changed = false;
+  util::EdgeChunkPosition next;
+  GAR_RETURN_NOT_OK(util::ResolveEdgeChunkIndexSeek(
+      edge_info_, adj_list_type_, prefix_, vertex_chunk_index, chunk_index,
+      vertex_chunk_num_,
+      {vertex_chunk_index_, chunk_index_, chunk_num_, seek_offset_},
+      ", property group " + property_group_->GetPrefix() + ".", &chunk_changed,
+      &next));
+  CommitArrowEdgeChunkPosition(&vertex_chunk_index_, &chunk_index_, &chunk_num_,
+                               &seek_offset_, &chunk_table_, next,
+                               chunk_changed);
   return Status::OK();
 }
 
 void AdjListPropertyArrowChunkReader::Filter(util::Filter filter) {
   filter_options_.filter = filter;
+  // The cached chunk was read with the previous options.
+  chunk_table_.reset();
 }
 
 void AdjListPropertyArrowChunkReader::Select(util::ColumnNames column_names) {
   filter_options_.columns = column_names;
+  chunk_table_.reset();
 }
 
 Result<std::shared_ptr<AdjListPropertyArrowChunkReader>>
@@ -1178,13 +1053,6 @@ AdjListPropertyArrowChunkReader::Make(
   }
   return Make(edge_info, property_group, adj_list_type, graph_info->GetPrefix(),
               options);
-}
-
-Status AdjListPropertyArrowChunkReader::initOrUpdateEdgeChunkNum() {
-  GAR_ASSIGN_OR_RAISE(chunk_num_,
-                      util::GetEdgeChunkNum(prefix_, edge_info_, adj_list_type_,
-                                            vertex_chunk_index_));
-  return Status::OK();
 }
 
 }  // namespace graphar

@@ -237,19 +237,17 @@ Status VertexPropertyWriter::WriteTable(
     IdType start_chunk_index, ValidateLevel validate_level) const {
   auto schema = input_table->schema();
   int indice = schema->GetFieldIndex(GeneralParams::kVertexIndexCol);
-  auto table_with_index = input_table;
-  if (indice == -1) {
-    // add index column
-    GAR_ASSIGN_OR_RAISE(table_with_index,
-                        AddIndexColumn(input_table, start_chunk_index,
-                                       vertex_info_->GetChunkSize()));
-  }
   IdType chunk_size = vertex_info_->GetChunkSize();
-  int64_t length = table_with_index->num_rows();
+  int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
        offset += chunk_size, chunk_index++) {
-    auto in_chunk = table_with_index->Slice(offset, chunk_size);
+    auto in_chunk = input_table->Slice(offset, chunk_size);
+    if (indice == -1) {
+      // add index column
+      GAR_ASSIGN_OR_RAISE(in_chunk,
+                          AddIndexColumn(in_chunk, chunk_index, chunk_size));
+    }
     GAR_RETURN_NOT_OK(
         WriteChunk(in_chunk, property_group, chunk_index, validate_level));
   }
@@ -260,12 +258,19 @@ Status VertexPropertyWriter::WriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType start_chunk_index,
     ValidateLevel validate_level) const {
   auto property_groups = vertex_info_->GetPropertyGroups();
-  GAR_ASSIGN_OR_RAISE(auto table_with_index,
-                      AddIndexColumn(input_table, start_chunk_index,
-                                     vertex_info_->GetChunkSize()));
-  for (auto& property_group : property_groups) {
-    GAR_RETURN_NOT_OK(WriteTable(table_with_index, property_group,
-                                 start_chunk_index, validate_level));
+  IdType chunk_size = vertex_info_->GetChunkSize();
+  int64_t length = input_table->num_rows();
+  IdType chunk_index = start_chunk_index;
+  for (int64_t offset = 0; offset < length;
+       offset += chunk_size, chunk_index++) {
+    // the property groups share the index column of the chunk
+    GAR_ASSIGN_OR_RAISE(auto in_chunk,
+                        AddIndexColumn(input_table->Slice(offset, chunk_size),
+                                       chunk_index, chunk_size));
+    for (auto& property_group : property_groups) {
+      GAR_RETURN_NOT_OK(
+          WriteChunk(in_chunk, property_group, chunk_index, validate_level));
+    }
   }
   auto labels = vertex_info_->GetLabels();
   if (!labels.empty()) {
@@ -401,10 +406,10 @@ Result<std::shared_ptr<arrow::Table>> VertexPropertyWriter::AddIndexColumn(
     const std::shared_ptr<arrow::Table>& table, IdType chunk_index,
     IdType chunk_size) const {
   arrow::Int64Builder array_builder;
-  RETURN_NOT_ARROW_OK(array_builder.Reserve(chunk_size));
   int64_t length = table->num_rows();
+  RETURN_NOT_ARROW_OK(array_builder.Reserve(length));
   for (IdType i = 0; i < length; i++) {
-    RETURN_NOT_ARROW_OK(array_builder.Append(chunk_index * chunk_size + i));
+    array_builder.UnsafeAppend(chunk_index * chunk_size + i);
   }
   std::shared_ptr<arrow::Array> array;
   RETURN_NOT_ARROW_OK(array_builder.Finish(&array));

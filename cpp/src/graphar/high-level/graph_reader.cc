@@ -19,7 +19,6 @@
 
 #include "graphar/high-level/graph_reader.h"
 #include <algorithm>
-#include <unordered_set>
 #include "arrow/array.h"
 #include "arrow/dataset/dataset.h"
 #include "arrow/dataset/plan.h"
@@ -48,6 +47,10 @@ Status CastToAny(std::shared_ptr<arrow::Array> array,
 template <>
 Status CastToAny<Type::STRING>(std::shared_ptr<arrow::Array> array,
                                std::any& any) {  // NOLINT
+  if (array->IsNull(0)) {
+    any = std::any();
+    return Status::OK();
+  }
   using ArrayType = typename TypeToArrowType<Type::STRING>::ArrayType;
   auto column = std::dynamic_pointer_cast<ArrayType>(array);
   any = column->GetString(0);
@@ -211,8 +214,11 @@ Result<std::vector<IdType>> VerticesCollection::filter(
           new_filename.c_str(), row_num, TOT_LABEL_NUM, TESTED_LABEL_NUM,
           tested_label_ids, IsValid, chunk_idx, CHUNK_SIZE, &indices, bitmap,
           QUERY_TYPE::INDEX);
-      if (count != 0)
-        valid_chunk_.emplace_back(static_cast<IdType>(chunk_idx));
+      if (count != 0) {
+        auto* chunks =
+            new_valid_chunk != nullptr ? new_valid_chunk : &valid_chunk_;
+        chunks->emplace_back(static_cast<IdType>(chunk_idx));
+      }
     }
   }
   // std::cout << "Total valid count: " << total_count << std::endl;
@@ -320,7 +326,9 @@ Result<std::vector<IdType>> VerticesCollection::filter(
       int count = filter_table->num_rows();
       filter_reader->next_chunk();
       if (count != 0) {
-        valid_chunk_.emplace_back(static_cast<IdType>(chunk_idx));
+        auto* chunks =
+            new_valid_chunk != nullptr ? new_valid_chunk : &valid_chunk_;
+        chunks->emplace_back(static_cast<IdType>(chunk_idx));
         // TODO(elssky): record indices
         int kVertexIndexCol = filter_table->schema()->GetFieldIndex(
             GeneralParams::kVertexIndexCol);
@@ -371,6 +379,23 @@ VerticesCollection::verticesWithLabelbyAcero(
   return vertices_collection;
 }
 
+void VerticesCollection::intersectIds(const std::vector<IdType>& allowed,
+                                      std::vector<IdType>& ids) {
+  size_t i = 0, j = 0, out = 0;
+  while (i < ids.size() && j < allowed.size()) {
+    if (ids[i] == allowed[j]) {
+      ids[out++] = ids[i];
+      ++i;
+      ++j;
+    } else if (ids[i] < allowed[j]) {
+      ++i;
+    } else {
+      ++j;
+    }
+  }
+  ids.resize(out);
+}
+
 Result<std::shared_ptr<VerticesCollection>>
 VerticesCollection::verticesWithLabel(
     const std::string& filter_label,
@@ -382,21 +407,10 @@ VerticesCollection::verticesWithLabel(
           ->filter({filter_label}, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
-
-    new_vertices_collection->is_filtered_ = true;
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
 
   return new_vertices_collection;
 }
@@ -442,21 +456,10 @@ VerticesCollection::verticesWithMultipleLabels(
           ->filter(filter_labels, &new_vertices_collection->valid_chunk_)
           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
-
-    new_vertices_collection->is_filtered_ = true;
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
 
   return new_vertices_collection;
 }
@@ -486,20 +489,10 @@ VerticesCollection::verticesWithProperty(
                                    &new_vertices_collection->valid_chunk_)
                           .value();
   if (vertices_collection->is_filtered_) {
-    std::unordered_set<IdType> origin_set(
-        vertices_collection->filtered_ids_.begin(),
-        vertices_collection->filtered_ids_.end());
-    std::unordered_set<int> intersection;
-    for (int num : filtered_ids) {
-      if (origin_set.count(num)) {
-        intersection.insert(num);
-      }
-    }
-    filtered_ids =
-        std::vector<IdType>(intersection.begin(), intersection.end());
-    new_vertices_collection->is_filtered_ = true;
+    intersectIds(vertices_collection->filtered_ids_, filtered_ids);
   }
   new_vertices_collection->filtered_ids_ = filtered_ids;
+  new_vertices_collection->is_filtered_ = true;
   return new_vertices_collection;
 }
 
@@ -796,52 +789,15 @@ bool EdgeIter::first_src(const EdgeIter& from, IdType id) {
   }
 
   // ordered_by_source
-  auto st = offset_reader_->seek(id);
-  if (!st.ok()) {
+  std::pair<IdType, IdType> position;
+  if (!seek_ordered_offset_of_vertex(id, from, &position)) {
     return false;
   }
-  auto maybe_offset_chunk = offset_reader_->GetChunk();
-  if (!maybe_offset_chunk.status().ok()) {
-    return false;
-  }
-  auto offset_array =
-      std::dynamic_pointer_cast<arrow::Int64Array>(maybe_offset_chunk.value());
-  auto begin_offset = static_cast<IdType>(offset_array->Value(0));
-  auto end_offset = static_cast<IdType>(offset_array->Value(1));
-  if (begin_offset >= end_offset) {
-    return false;
-  }
-  auto vertex_chunk_index_of_id = offset_reader_->GetChunkIndex();
-  auto begin_global_index = index_converter_->IndexPairToGlobalChunkIndex(
-      vertex_chunk_index_of_id, begin_offset / chunk_size_);
-  auto end_global_index = index_converter_->IndexPairToGlobalChunkIndex(
-      vertex_chunk_index_of_id, end_offset / chunk_size_);
-  if (begin_global_index <= from.global_chunk_index_ &&
-      from.global_chunk_index_ <= end_global_index) {
-    if (begin_offset < from.cur_offset_ && from.cur_offset_ < end_offset) {
-      global_chunk_index_ = from.global_chunk_index_;
-      cur_offset_ = from.cur_offset_;
-      vertex_chunk_index_ = from.vertex_chunk_index_;
-      refresh();
-      return true;
-    } else if (from.cur_offset_ <= begin_offset) {
-      global_chunk_index_ = begin_global_index;
-      cur_offset_ = begin_offset;
-      vertex_chunk_index_ = vertex_chunk_index_of_id;
-      refresh();
-      return true;
-    } else {
-      return false;
-    }
-  } else if (from.global_chunk_index_ < begin_global_index) {
-    global_chunk_index_ = begin_global_index;
-    cur_offset_ = begin_offset;
-    vertex_chunk_index_ = vertex_chunk_index_of_id;
-    refresh();
-    return true;
-  } else {
-    return false;
-  }
+  global_chunk_index_ = position.first;
+  cur_offset_ = position.second;
+  vertex_chunk_index_ = id / src_chunk_size_;
+  refresh();
+  return true;
 }
 
 bool EdgeIter::first_dst(const EdgeIter& from, IdType id) {
@@ -911,6 +867,65 @@ bool EdgeIter::first_dst(const EdgeIter& from, IdType id) {
   }
 
   // ordered_by_dest
+  std::pair<IdType, IdType> position;
+  if (!seek_ordered_offset_of_vertex(id, from, &position)) {
+    return false;
+  }
+  global_chunk_index_ = position.first;
+  cur_offset_ = position.second;
+  vertex_chunk_index_ = id / dst_chunk_size_;
+  refresh();
+  return true;
+}
+
+bool EdgeIter::locate_ordered_range(IdType vertex_chunk_index,
+                                    IdType begin_offset, IdType end_offset,
+                                    IdType chunk_size,
+                                    util::IndexConverter* index_converter,
+                                    IdType chunk_begin, IdType chunk_end,
+                                    const EdgeIter& from,
+                                    std::pair<IdType, IdType>* position) {
+  if (begin_offset >= end_offset) {
+    return false;
+  }
+  // The last valid chunk of the vertex must be calculated from the last edge
+  // but not the end offset, otherwise it may cross into the next vertex chunk
+  // when the end offset is aligned with the chunk size.
+  auto begin_global_index = index_converter->IndexPairToGlobalChunkIndex(
+      vertex_chunk_index, begin_offset / chunk_size);
+  auto end_global_index = index_converter->IndexPairToGlobalChunkIndex(
+      vertex_chunk_index, (end_offset - 1) / chunk_size);
+  // the edges of the vertex must be in the valid range of the collection
+  if (begin_global_index < chunk_begin || end_global_index >= chunk_end) {
+    return false;
+  }
+  // the position of the vertex is after the end of the collection or the
+  // search range
+  if (from.global_chunk_index_ >= chunk_end ||
+      from.global_chunk_index_ > end_global_index) {
+    return false;
+  }
+  if (from.global_chunk_index_ < begin_global_index ||
+      (from.global_chunk_index_ == begin_global_index &&
+       from.cur_offset_ < begin_offset)) {
+    // `from` is before the begin of the vertex's edges
+    position->first = begin_global_index;
+    position->second = begin_offset;
+    return true;
+  }
+  // `from` is in the range of the vertex's edges, which is in the same vertex
+  // chunk, so the local offsets are comparable
+  if (from.global_chunk_index_ == end_global_index &&
+      from.cur_offset_ >= end_offset) {
+    return false;
+  }
+  position->first = from.global_chunk_index_;
+  position->second = from.cur_offset_;
+  return true;
+}
+
+bool EdgeIter::seek_ordered_offset_of_vertex(
+    IdType id, const EdgeIter& from, std::pair<IdType, IdType>* position) {
   auto st = offset_reader_->seek(id);
   if (!st.ok()) {
     return false;
@@ -923,40 +938,12 @@ bool EdgeIter::first_dst(const EdgeIter& from, IdType id) {
       std::dynamic_pointer_cast<arrow::Int64Array>(maybe_offset_chunk.value());
   auto begin_offset = static_cast<IdType>(offset_array->Value(0));
   auto end_offset = static_cast<IdType>(offset_array->Value(1));
-  if (begin_offset >= end_offset) {
-    return false;
-  }
-  auto vertex_chunk_index_of_id = offset_reader_->GetChunkIndex();
-  auto begin_global_index = index_converter_->IndexPairToGlobalChunkIndex(
-      vertex_chunk_index_of_id, begin_offset / chunk_size_);
-  auto end_global_index = index_converter_->IndexPairToGlobalChunkIndex(
-      vertex_chunk_index_of_id, end_offset / chunk_size_);
-  if (begin_global_index <= from.global_chunk_index_ &&
-      from.global_chunk_index_ <= end_global_index) {
-    if (begin_offset < from.cur_offset_ && from.cur_offset_ < end_offset) {
-      global_chunk_index_ = from.global_chunk_index_;
-      cur_offset_ = from.cur_offset_;
-      vertex_chunk_index_ = from.vertex_chunk_index_;
-      refresh();
-      return true;
-    } else if (from.cur_offset_ <= begin_offset) {
-      global_chunk_index_ = begin_global_index;
-      cur_offset_ = begin_offset;
-      vertex_chunk_index_ = vertex_chunk_index_of_id;
-      refresh();
-      return true;
-    } else {
-      return false;
-    }
-  } else if (from.global_chunk_index_ < begin_global_index) {
-    global_chunk_index_ = begin_global_index;
-    cur_offset_ = begin_offset;
-    vertex_chunk_index_ = vertex_chunk_index_of_id;
-    refresh();
-    return true;
-  } else {
-    return false;
-  }
+  auto vertex_chunk_size = adj_list_type_ == AdjListType::ordered_by_source
+                               ? src_chunk_size_
+                               : dst_chunk_size_;
+  return locate_ordered_range(id / vertex_chunk_size, begin_offset, end_offset,
+                              chunk_size_, index_converter_.get(), chunk_begin_,
+                              chunk_end_, from, position);
 }
 
 Result<std::shared_ptr<EdgesCollection>> EdgesCollection::Make(
