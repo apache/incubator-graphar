@@ -68,7 +68,8 @@ class Vertex {
    * @brief Get the property value of the vertex.
    *
    * @param property The property name.
-   * @return Result: The property value or error.
+   * @return Result: The property value or error. List arrays retain their
+   * backing storage independently of this object.
    */
   template <typename T>
   Result<T> property(const std::string& property) const;
@@ -136,7 +137,8 @@ class Edge {
    * @brief Get the property value of the edge.
    *
    * @param property The property name.
-   * @return Result: The property value or error.
+   * @return Result: The property value or error. List arrays retain their
+   * backing storage independently of this object.
    */
   template <typename T>
   Result<T> property(const std::string& property) const;

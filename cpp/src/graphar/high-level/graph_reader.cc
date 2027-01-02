@@ -508,7 +508,7 @@ Result<T> Vertex::property(const std::string& property) const {
         typename CTypeToArrowType<typename T::ValueType>::ArrayType>(
         it->second);
     const typename T::ValueType* values = array->raw_values();
-    return T(values, array->length());
+    return T(values, array->length(), array);
   } else {
     if (properties_.find(property) == properties_.end()) {
       return Status::KeyError("Property with name ", property,
@@ -568,7 +568,7 @@ Result<StringArray> Vertex::property(const std::string& property) const {
   }
   auto array = std::dynamic_pointer_cast<arrow::StringArray>(it->second);
   return StringArray(array->raw_value_offsets(), array->raw_data(),
-                     array->length());
+                     array->length(), array);
 }
 
 Edge::Edge(
@@ -622,7 +622,7 @@ Result<T> Edge::property(const std::string& property) const {
         typename CTypeToArrowType<typename T::ValueType>::ArrayType>(
         it->second);
     const typename T::ValueType* values = array->raw_values();
-    return T(values, array->length());
+    return T(values, array->length(), array);
   } else {
     if (properties_.find(property) == properties_.end()) {
       return Status::KeyError("Property with name ", property,
@@ -682,7 +682,7 @@ Result<StringArray> Edge::property(const std::string& property) const {
   }
   auto array = std::dynamic_pointer_cast<arrow::StringArray>(it->second);
   return StringArray(array->raw_value_offsets(), array->raw_data(),
-                     array->length());
+                     array->length(), array);
 }
 
 #define INSTANTIATE_PROPERTY(T)                                          \
