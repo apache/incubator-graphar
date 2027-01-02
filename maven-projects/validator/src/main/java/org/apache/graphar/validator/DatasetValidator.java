@@ -196,7 +196,31 @@ public final class DatasetValidator {
                     new VertexIndexCheck(vertex.getChunkSize(), report),
                     report);
         }
+        if (count != null && !vertex.getLabels().isEmpty()) {
+            validateLabels(vertex, count, root, report);
+        }
         return count;
+    }
+
+    /** Checks the label chunks, which are Parquet files with one boolean column per label. */
+    private void validateLabels(
+            VertexInfo vertex, long count, URI root, ValidationReport.Collector report) {
+        URI firstChunk = absolute(root, vertex.getLabelChunkUri(0));
+        if (!readable(FileType.PARQUET, firstChunk, report)) {
+            return;
+        }
+        List<Field> fields = new ArrayList<>();
+        for (String label : vertex.getLabels()) {
+            fields.add(new Field(label, ColumnType.of(ColumnType.Kind.BOOLEAN), true));
+        }
+        validateChunks(
+                count,
+                vertex.getChunkSize(),
+                index -> absolute(root, vertex.getLabelChunkUri(index)),
+                FileType.PARQUET,
+                new Schema(fields),
+                null,
+                report);
     }
 
     private void validateEdge(
