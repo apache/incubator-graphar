@@ -161,7 +161,7 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
 
 Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const std::string& path, FileType file_type,
-    const util::FilterOptions& options) const noexcept {
+    const util::FilterOptions& options, int64_t row_offset) const noexcept {
   GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
   if (format == nullptr) {
@@ -174,6 +174,14 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
                         arrow_fs_, {path}, format,
                         arrow::dataset::FileSystemFactoryOptions()));
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto dataset, factory->Finish());
+  if (row_offset > 0) {
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto builder, dataset->NewScan());
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto full_scanner, builder->Finish());
+    GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto full_table,
+                                         full_scanner->ToTable());
+    dataset =
+        std::make_shared<ds::InMemoryDataset>(full_table->Slice(row_offset));
+  }
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto scan_builder, dataset->NewScan());
   // Apply the row filter and select the specified columns
   if (options.filter) {

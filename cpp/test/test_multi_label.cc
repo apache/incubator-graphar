@@ -30,6 +30,7 @@
 #include "parquet/arrow/writer.h"
 
 #include "./util.h"
+#include "graphar/expression.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -92,6 +93,23 @@ TEST_CASE_METHOD(GlobalFixture, "test_multi_label_builder") {
   auto reader = maybe_reader.value();
   REQUIRE(reader->seek(0).ok());
   REQUIRE(reader->GetLabelChunk().status().ok());
+
+  auto filtered_reader = VertexPropertyArrowChunkReader::Make(
+                             vertex_info, labels, "/tmp/ldbc/parquet/")
+                             .value();
+  filtered_reader->Filter(
+      graphar::_Equal(graphar::_Property(labels[0]), graphar::_Literal(true)));
+  for (IdType id : {0, 1, 50, 99, 0}) {
+    REQUIRE(reader->seek(id).ok());
+    REQUIRE(filtered_reader->seek(id).ok());
+    auto all_rows = reader->GetLabelChunk().value();
+    int64_t expected = 0;
+    for (const auto& chunk : all_rows->GetColumnByName(labels[0])->chunks()) {
+      expected +=
+          std::static_pointer_cast<arrow::BooleanArray>(chunk)->true_count();
+    }
+    REQUIRE(filtered_reader->GetLabelChunk().value()->num_rows() == expected);
+  }
   REQUIRE(reader->next_chunk().ok());
 }
 }  // namespace graphar

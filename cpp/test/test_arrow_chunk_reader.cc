@@ -387,6 +387,45 @@ TEST_CASE_METHOD(GlobalFixture, "ArrowChunkReader") {
         }
       }
 
+      SECTION("seek() keeps vertex id semantics with a filter") {
+        auto maybe_reader = VertexPropertyArrowChunkReader::Make(
+            graph_info, src_type, filter_pg);
+        REQUIRE(maybe_reader.status().ok());
+        auto reader = maybe_reader.value();
+        reader->Filter(filter);
+
+        auto ids_from = [&](IdType id) {
+          REQUIRE(reader->seek(id).ok());
+          auto result = reader->GetChunk(graphar::GetChunkVersion::AUTO);
+          REQUIRE(!result.has_error());
+          auto column =
+              result.value()->GetColumnByName(GeneralParams::kVertexIndexCol);
+          REQUIRE(column != nullptr);
+          std::vector<IdType> ids;
+          for (const auto& chunk : column->chunks()) {
+            auto array = std::static_pointer_cast<arrow::Int64Array>(chunk);
+            for (int64_t i = 0; i < array->length(); ++i) {
+              ids.push_back(array->Value(i));
+            }
+          }
+          return ids;
+        };
+
+        const IdType chunk_size = vertex_info->GetChunkSize();
+        for (IdType chunk_begin : {IdType(0), chunk_size}) {
+          const auto all_ids = ids_from(chunk_begin);
+          REQUIRE(!all_ids.empty());
+          for (IdType offset : {IdType(1), chunk_size / 2, chunk_size - 1}) {
+            const IdType id = chunk_begin + offset;
+            std::vector<IdType> expected(
+                std::lower_bound(all_ids.begin(), all_ids.end(), id),
+                all_ids.end());
+            REQUIRE(ids_from(id) == expected);
+          }
+          REQUIRE(ids_from(chunk_begin) == all_ids);
+        }
+      }
+
       SECTION("Filter() applies to every GetChunkVersion") {
         std::cout << "Vertex property Filter() with every GetChunkVersion:\n";
         auto pg = graph_info->GetVertexInfo(src_type)->GetPropertyGroup(
