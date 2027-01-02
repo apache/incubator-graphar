@@ -22,7 +22,6 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.VertexInfo;
@@ -44,6 +43,7 @@ public final class VertexCursor implements AutoCloseable {
     private final ChunkReaders readers;
     private final List<Segment> segments;
     private final List<PropertySelection> selections;
+    private final PropertyRow.Columns columns;
     private final List<String> labels;
     private final long endExclusive;
     private final List<ReadReport> reports = new ArrayList<>();
@@ -67,6 +67,7 @@ public final class VertexCursor implements AutoCloseable {
         this.readers = readers;
         this.segments = List.copyOf(segments);
         this.selections = selections;
+        this.columns = new PropertyRow.Columns(selections);
         this.labels = labels;
         this.nextId = begin;
         this.endExclusive = endExclusive;
@@ -113,15 +114,7 @@ public final class VertexCursor implements AutoCloseable {
                                     + nextId);
                 }
             }
-            Map<String, Object> properties = new LinkedHashMap<>();
-            for (int chunk = 0; chunk < selections.size(); chunk++) {
-                List<String> names = selections.get(chunk).names;
-                int offset = chunk == 0 ? 1 : 0;
-                for (int column = 0; column < names.size(); column++) {
-                    properties.put(names.get(column), rows.value(chunk, column + offset));
-                }
-            }
-            current = new GraphVertex(nextId, properties, currentLabels());
+            current = new GraphVertex(nextId, properties(), currentLabels());
             nextId++;
             return true;
         }
@@ -160,7 +153,26 @@ public final class VertexCursor implements AutoCloseable {
         }
     }
 
+    private Map<String, Object> properties() {
+        if (selections.isEmpty()) {
+            return Map.of();
+        }
+        Object[] values = new Object[columns.size()];
+        int position = 0;
+        for (int chunk = 0; chunk < selections.size(); chunk++) {
+            int size = selections.get(chunk).names.size();
+            int offset = chunk == 0 ? 1 : 0;
+            for (int column = 0; column < size; column++) {
+                values[position++] = rows.value(chunk, column + offset);
+            }
+        }
+        return new PropertyRow(columns, values);
+    }
+
     private List<String> currentLabels() {
+        if (labels.isEmpty()) {
+            return List.of();
+        }
         List<String> carried = new ArrayList<>();
         for (int column = 0; column < labels.size(); column++) {
             Object value = rows.value(selections.size(), column);

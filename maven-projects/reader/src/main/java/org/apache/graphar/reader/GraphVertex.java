@@ -21,7 +21,6 @@ package org.apache.graphar.reader;
 
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -40,20 +39,17 @@ public final class GraphVertex {
         this(id, properties, Set.of());
     }
 
+    /** Keeps {@code properties} as it is, so the caller must pass an unmodifiable map. */
     GraphVertex(long id, Map<String, Object> properties, Collection<String> labels) {
         if (id < 0) {
             throw new IllegalArgumentException("GraphAr vertex IDs must be non-negative.");
         }
         this.id = id;
-        this.properties =
-                Collections.unmodifiableMap(
-                        new LinkedHashMap<>(
-                                Objects.requireNonNull(
-                                        properties, "Vertex properties cannot be null.")));
+        this.properties = Objects.requireNonNull(properties, "Vertex properties cannot be null.");
         this.labels =
-                Collections.unmodifiableSet(
-                        new LinkedHashSet<>(
-                                Objects.requireNonNull(labels, "Vertex labels cannot be null.")));
+                labels.isEmpty()
+                        ? Set.of()
+                        : Collections.unmodifiableSet(new LinkedHashSet<>(labels));
     }
 
     /**
