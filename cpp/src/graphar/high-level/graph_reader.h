@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "graphar/arrow/chunk_reader.h"
+#include "graphar/convert_to_arrow_type.h"
 #include "graphar/filesystem.h"
 #include "graphar/graph_info.h"
 #include "graphar/reader_util.h"
@@ -202,7 +203,8 @@ class VertexIter {
         labels_(other.labels_),
         cur_offset_(other.cur_offset_),
         is_filtered_(other.is_filtered_),
-        filtered_ids_(other.filtered_ids_) {}
+        filtered_ids_(other.filtered_ids_),
+        list_values_(other.list_values_) {}
 
   /** Construct and return the vertex of the current offset. */
   Vertex operator*() {
@@ -217,6 +219,56 @@ class VertexIter {
     }
 
     return Vertex(id(), readers_);
+  }
+
+  /**
+   * @brief Read the list values of the current vertex from a list column.
+   *
+   * The first row of the column is the current vertex, because the reader
+   * is sought to it. The array holding the values is kept by the iterator,
+   * so that the returned array stays valid.
+   *
+   * @tparam T The array type of the values, such as FloatArray.
+   * @param column The list column which has been sought to the vertex.
+   * @param property The name of the list property.
+   */
+  template <typename T>
+  Result<T> listProperty(const std::shared_ptr<arrow::ChunkedArray>& column,
+                         const std::string& property) noexcept {
+    const auto type_id = column->type()->id();
+    if (type_id != arrow::Type::LIST && type_id != arrow::Type::LARGE_LIST) {
+      return Status::KeyError("The list property ", property,
+                              " doesn't exist.");
+    }
+    GAR_ASSIGN_OR_RAISE(auto first_value, util::GetFirstValueAsArray(column));
+    std::shared_ptr<arrow::Array> values;
+    if (type_id == arrow::Type::LIST) {
+      auto list_array =
+          std::dynamic_pointer_cast<arrow::ListArray>(first_value);
+      if (list_array != nullptr) {
+        values = list_array->value_slice(0);
+      }
+    } else {
+      auto list_array =
+          std::dynamic_pointer_cast<arrow::LargeListArray>(first_value);
+      if (list_array != nullptr) {
+        values = list_array->value_slice(0);
+      }
+    }
+    if (values == nullptr) {
+      return Status::TypeError("The list property ", property,
+                               " is not stored as a list array.");
+    }
+    // Keep the values alive, the returned array only refers to them.
+    list_values_[property] = values;
+    using ArrayType =
+        typename CTypeToArrowType<typename T::ValueType>::ArrayType;
+    auto array = std::dynamic_pointer_cast<ArrayType>(values);
+    if (array == nullptr) {
+      return Status::TypeError("The value type of the list property ", property,
+                               " does not match the requested type.");
+    }
+    return T(array->raw_values(), array->length());
   }
 
   /** Get the vertex id of the current offset. */
@@ -255,9 +307,13 @@ class VertexIter {
     }
 
     if (column != nullptr) {
-      auto array = util::GetArrowArrayByChunkIndex(column, 0);
-      GAR_ASSIGN_OR_RAISE(auto data, util::GetArrowArrayData(array));
-      return util::ValueGetter<T>::Value(data, 0);
+      if constexpr (std::is_final<T>::value) {
+        return listProperty<T>(column, property);
+      } else {
+        auto array = util::GetArrowArrayByChunkIndex(column, 0);
+        GAR_ASSIGN_OR_RAISE(auto data, util::GetArrowArrayData(array));
+        return util::ValueGetter<T>::Value(data, 0);
+      }
     }
     return Status::KeyError("Property with name ", property,
                             " does not exist in the vertex.");
@@ -312,6 +368,8 @@ class VertexIter {
   IdType cur_offset_;
   bool is_filtered_;
   std::vector<IdType> filtered_ids_;
+  /** The list values read for the current vertex, kept alive by name. */
+  std::map<std::string, std::shared_ptr<arrow::Array>> list_values_;
 };
 
 /**
