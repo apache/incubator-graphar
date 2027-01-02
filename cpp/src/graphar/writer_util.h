@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -44,7 +45,11 @@ namespace graphar {
  * used for writing is determined by the FileType specified in the graph_Info.
  *
  * The configuration parameters and their default values are aligned with those
- * in Arrow.
+ * in Arrow, except for Parquet defaults chosen for GraphAr: ZSTD compression,
+ * dictionary encoding disabled with DELTA_BINARY_PACKED encoding on GraphAr
+ * internal index columns (_graphArVertexIndex, _graphArSrcIndex,
+ * _graphArDstIndex, _graphArOffset), and dictionary encoding disabled on
+ * primary key properties (is_primary: true), unless explicitly overridden.
  *
  * CSVOptionBuilder, ParquetOptionBuilder, and ORCOptionBuilder are used to
  * construct format-specific options for CSV, Parquet, and ORC, respectively.
@@ -106,7 +111,7 @@ class WriterOptions {
     arrow::Compression::type compression = arrow::Compression::ZSTD;
     ::arrow::TimeUnit::type coerce_timestamps = ::arrow::TimeUnit::MICRO;
     ::arrow::internal::Executor* executor = nullptr;
-    bool enable_dictionary = true;
+    std::optional<bool> enable_dictionary;
     bool enable_statistics = true;
     bool enable_store_decimal_as_integer = false;
     bool enable_write_page_index = false;
@@ -427,6 +432,8 @@ class WriterOptions {
   }
   arrow::csv::WriteOptions getCsvOption() const;
   std::shared_ptr<parquet::WriterProperties> getParquetWriterProperties() const;
+  std::shared_ptr<parquet::WriterProperties> getParquetWriterProperties(
+      const std::vector<std::string>& no_dictionary_columns) const;
   std::shared_ptr<parquet::ArrowWriterProperties> getArrowWriterProperties()
       const;
   int64_t getParquetMaxRowGroupLength() const;

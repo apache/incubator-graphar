@@ -18,6 +18,7 @@
  */
 
 #include "graphar/writer_util.h"
+#include "graphar/general_params.h"
 namespace graphar {
 arrow::csv::WriteOptions WriterOptions::getCsvOption() const {
   if (csvOption_) {
@@ -37,9 +38,28 @@ arrow::csv::WriteOptions WriterOptions::getCsvOption() const {
 
 std::shared_ptr<parquet::WriterProperties>
 WriterOptions::getParquetWriterProperties() const {
+  return getParquetWriterProperties({});
+}
+
+std::shared_ptr<parquet::WriterProperties>
+WriterOptions::getParquetWriterProperties(
+    const std::vector<std::string>& no_dictionary_columns) const {
   parquet::WriterProperties::Builder builder;
   // ZSTD also without a Parquet option, as for ORC
   builder.compression(arrow::Compression::ZSTD);
+  const bool apply_default_no_dict =
+      !parquetOption_ || !parquetOption_->enable_dictionary.value_or(false);
+  if (apply_default_no_dict) {
+    for (const char* col :
+         {GeneralParams::kVertexIndexCol, GeneralParams::kSrcIndexCol,
+          GeneralParams::kDstIndexCol, GeneralParams::kOffsetCol}) {
+      builder.disable_dictionary(col);
+      builder.encoding(col, parquet::Encoding::DELTA_BINARY_PACKED);
+    }
+    for (const auto& col : no_dictionary_columns) {
+      builder.disable_dictionary(col);
+    }
+  }
   if (parquetOption_) {
     builder
         .dictionary_pagesize_limit(parquetOption_->dictionary_pagesize_limit)
@@ -61,7 +81,8 @@ WriterOptions::getParquetWriterProperties() const {
     for (const auto& kv : parquetOption_->column_compression_level) {
       builder.compression_level(kv.first, kv.second);
     }
-    if (!parquetOption_->enable_dictionary) {
+    if (parquetOption_->enable_dictionary.has_value() &&
+        !*parquetOption_->enable_dictionary) {
       builder.disable_dictionary();
     }
     if (parquetOption_->encryption_properties) {

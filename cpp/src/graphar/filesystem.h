@@ -131,6 +131,21 @@ class FileSystem {
       const std::shared_ptr<WriterOptions>& options) const noexcept;
 
   /**
+   * @brief Write a table to a file with a specific type.
+   * @param table The table to write.
+   * @param file_type The type of the output file.
+   * @param path The path of the output file.
+   * @param options Options for writing the table, such as compression.
+   * @param no_dictionary_columns Column names for which Parquet dictionary
+   * encoding is disabled by default unless explicitly overridden in options.
+   * @return A Status indicating OK if successful, or an error if unsuccessful.
+   */
+  Status WriteTableToFile(
+      const std::shared_ptr<arrow::Table>& table, FileType file_type,
+      const std::string& path, const std::shared_ptr<WriterOptions>& options,
+      const std::vector<std::string>& no_dictionary_columns) const noexcept;
+
+  /**
    * @brief Write a label table to a file with parquet type.
    * @param input_table The label table to write.
    * @param path The path of the output file.
