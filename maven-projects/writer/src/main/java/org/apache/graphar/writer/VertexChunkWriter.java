@@ -20,10 +20,15 @@
 package org.apache.graphar.writer;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import org.apache.graphar.info.Property;
 import org.apache.graphar.info.PropertyGroup;
 import org.apache.graphar.info.VertexInfo;
@@ -38,8 +43,9 @@ import org.apache.graphar.io.WriteMode;
 import org.apache.graphar.io.WriteRequest;
 
 /**
- * Writes the property group chunks of one vertex type from whole vertices, so that every group of a
- * vertex chunk holds the same rows. At most one vertex chunk is held in memory.
+ * Writes the property group chunks and the label chunks of one vertex type from whole vertices, so
+ * that every file of a vertex chunk holds the same rows. At most one vertex chunk is held in
+ * memory.
  */
 final class VertexChunkWriter {
     private static final Field VERTEX_INDEX =
@@ -53,6 +59,9 @@ final class VertexChunkWriter {
     private final List<Schema> groupSchemas = new ArrayList<>();
     private final List<Property> properties = new ArrayList<>();
     private final EdgeRecordCodec codec;
+    private final List<String> labels;
+    private final Set<String> declaredLabels;
+    private final Schema labelSchema;
 
     VertexChunkWriter(
             VertexInfo vertexInfo,
@@ -73,15 +82,43 @@ final class VertexChunkWriter {
             group.forEach(properties::add);
         }
         this.codec = new EdgeRecordCodec(properties);
+        this.labels = vertexInfo.getLabels();
+        this.declaredLabels = new HashSet<>(labels);
+        if (declaredLabels.size() != labels.size()) {
+            throw new IllegalArgumentException(
+                    "Vertex type '"
+                            + vertexInfo.getType()
+                            + "' declares a label more than once: "
+                            + labels
+                            + ".");
+        }
+        this.labelSchema = labels.isEmpty() ? null : labelSchema(labels);
     }
 
-    long write(Iterator<Map<String, Object>> vertices) throws IOException {
+    /** Returns one boolean column per label. Label chunks have no vertex index column. */
+    private static Schema labelSchema(List<String> labels) {
+        List<Field> fields = new ArrayList<>();
+        for (String label : labels) {
+            fields.add(new Field(label, ColumnType.of(ColumnType.Kind.BOOLEAN), false));
+        }
+        return new Schema(fields);
+    }
+
+    <V> long write(
+            Iterator<V> vertices,
+            Function<V, Map<String, Object>> propertiesOf,
+            Function<V, Set<String>> labelsOf)
+            throws IOException {
         long chunkSize = vertexInfo.getChunkSize();
         List<Object[]> chunk = new ArrayList<>();
         long count = 0;
         long chunkIndex = 0;
         while (vertices.hasNext()) {
-            chunk.add(values(vertices.next()));
+            V vertex = vertices.next();
+            if (vertex == null) {
+                throw new IllegalArgumentException("Vertex cannot be null.");
+            }
+            chunk.add(values(propertiesOf.apply(vertex), labelsOf.apply(vertex)));
             count = Math.addExact(count, 1);
             if (chunk.size() == chunkSize) {
                 writeChunk(chunkIndex++, chunk, count - chunk.size());
@@ -94,16 +131,29 @@ final class VertexChunkWriter {
         return count;
     }
 
-    /** Snapshots one vertex, lists included, so the input may reuse its objects. */
-    private Object[] values(Map<String, Object> vertex) {
-        if (vertex == null) {
-            throw new IllegalArgumentException("Vertex cannot be null.");
-        }
+    /**
+     * Snapshots one vertex, lists included, so the input may reuse its objects. The property values
+     * come first, followed by one boolean per declared label.
+     */
+    private Object[] values(Map<String, Object> vertex, Set<String> carried) {
         codec.validate(vertex);
-        Object[] values = new Object[properties.size()];
-        for (int index = 0; index < values.length; index++) {
+        for (String label : carried) {
+            if (!declaredLabels.contains(label)) {
+                throw new IllegalArgumentException(
+                        "Vertex type '"
+                                + vertexInfo.getType()
+                                + "' does not declare the label '"
+                                + label
+                                + "'.");
+            }
+        }
+        Object[] values = new Object[properties.size() + labels.size()];
+        for (int index = 0; index < properties.size(); index++) {
             Object value = vertex.get(properties.get(index).getName());
             values[index] = value instanceof List<?> ? List.copyOf((List<?>) value) : value;
+        }
+        for (int index = 0; index < labels.size(); index++) {
+            values[properties.size() + index] = carried.contains(labels.get(index));
         }
         return values;
     }
@@ -122,16 +172,21 @@ final class VertexChunkWriter {
                 rows.add(values);
             }
             offset += group.size();
-            RecordBatch batch = RecordBatches.ofArrays(schema, rows);
-            try (BatchCursor cursor = new SingleBatchCursor(batch)) {
-                physicalWriter.write(
-                        new WriteRequest(
-                                files.resolve(
-                                        vertexInfo.getPropertyGroupChunkUri(group, chunkIndex)),
-                                schema,
-                                mode),
-                        cursor);
+            write(vertexInfo.getPropertyGroupChunkUri(group, chunkIndex), schema, rows);
+        }
+        if (labelSchema != null) {
+            List<Object[]> rows = new ArrayList<>(vertices.size());
+            for (Object[] vertex : vertices) {
+                rows.add(Arrays.copyOfRange(vertex, offset, vertex.length));
             }
+            write(vertexInfo.getLabelChunkUri(chunkIndex), labelSchema, rows);
+        }
+    }
+
+    private void write(URI chunk, Schema schema, List<Object[]> rows) throws IOException {
+        RecordBatch batch = RecordBatches.ofArrays(schema, rows);
+        try (BatchCursor cursor = new SingleBatchCursor(batch)) {
+            physicalWriter.write(new WriteRequest(files.resolve(chunk), schema, mode), cursor);
         }
     }
 
