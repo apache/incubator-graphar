@@ -22,8 +22,6 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.EdgeInfo;
@@ -49,6 +47,7 @@ public final class EdgeCursor implements AutoCloseable {
     private final List<Segment> segments;
     private final Long alignedVertex;
     private final List<PropertySelection> selections;
+    private final PropertyRow.Columns columns;
     private final List<ReadReport> reports = new ArrayList<>();
     private int segmentIndex;
     private AlignedRows rows;
@@ -73,6 +72,7 @@ public final class EdgeCursor implements AutoCloseable {
         this.segments = List.copyOf(segments);
         this.alignedVertex = alignedVertex;
         this.selections = selections;
+        this.columns = new PropertyRow.Columns(selections);
     }
 
     /**
@@ -120,18 +120,25 @@ public final class EdgeCursor implements AutoCloseable {
                                     + ".");
                 }
             }
-            Map<String, Object> properties =
-                    selections.isEmpty() ? Collections.emptyMap() : new LinkedHashMap<>();
-            for (int index = 0; index < selections.size(); index++) {
-                List<String> names = selections.get(index).names;
-                for (int column = 0; column < names.size(); column++) {
-                    properties.put(names.get(column), rows.value(index + 1, column));
-                }
-            }
-            current = new GraphEdge(edgeSource, destination, properties);
+            current = new GraphEdge(edgeSource, destination, properties());
             return true;
         }
         return false;
+    }
+
+    private Map<String, Object> properties() {
+        if (selections.isEmpty()) {
+            return Map.of();
+        }
+        Object[] values = new Object[columns.size()];
+        int position = 0;
+        for (int index = 0; index < selections.size(); index++) {
+            int size = selections.get(index).names.size();
+            for (int column = 0; column < size; column++) {
+                values[position++] = rows.value(index + 1, column);
+            }
+        }
+        return new PropertyRow(columns, values);
     }
 
     /**
