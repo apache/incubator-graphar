@@ -48,16 +48,22 @@ class Array;
 
 namespace graphar {
 
+// Raw-pointer construction creates a borrowed view. A supplied owner keeps
+// the backing storage alive for as long as any copy of the view exists.
 template <typename T>
 class Array final {
  public:
   using ValueType = T;
   Array() : data_(nullptr), size_(0) {}
-  Array(const T* data, size_t size) : data_(data), size_(size) {}
+  Array(const T* data, size_t size, std::shared_ptr<const void> owner = nullptr)
+      : data_(data), size_(size), owner_(std::move(owner)) {}
   Array(const Array& other) = default;
-  Array(Array&& other) = default;
+  Array(Array&& other) noexcept : Array() { swap(other); }
   Array& operator=(const Array& other) = default;
-  Array& operator=(Array&& other) = default;
+  Array& operator=(Array&& other) noexcept {
+    Array(std::move(other)).swap(*this);
+    return *this;
+  }
   ~Array() = default;
 
   const T& operator[](size_t index) const { return data_[index]; }
@@ -69,6 +75,7 @@ class Array final {
   void clear() {
     data_ = nullptr;
     size_ = 0;
+    owner_.reset();
   }
 
   bool empty() const { return size_ == 0; }
@@ -76,6 +83,7 @@ class Array final {
   void swap(Array& other) {
     std::swap(data_, other.data_);
     std::swap(size_, other.size_);
+    owner_.swap(other.owner_);
   }
 
   const T* begin() const { return data_; }
@@ -85,6 +93,7 @@ class Array final {
  private:
   const T* data_;
   size_t size_;
+  std::shared_ptr<const void> owner_;
 };
 
 template <>
@@ -127,8 +136,17 @@ class Array<std::string_view> final {
     }
   };
   Array() : offsets_(nullptr), data_(nullptr), size_(0) {}
-  explicit Array(const int32_t* offsets, const uint8_t* data, size_t size)
-      : offsets_(offsets), data_(data), size_(size) {}
+  explicit Array(const int32_t* offsets, const uint8_t* data, size_t size,
+                 std::shared_ptr<const void> owner = nullptr)
+      : offsets_(offsets), data_(data), size_(size), owner_(std::move(owner)) {}
+  Array(const Array& other) = default;
+  Array(Array&& other) noexcept : Array() { swap(other); }
+  Array& operator=(const Array& other) = default;
+  Array& operator=(Array&& other) noexcept {
+    Array(std::move(other)).swap(*this);
+    return *this;
+  }
+  ~Array() = default;
 
   const std::string_view operator[](size_t index) const {
     return std::string_view(
@@ -145,6 +163,7 @@ class Array<std::string_view> final {
     offsets_ = nullptr;
     data_ = nullptr;
     size_ = 0;
+    owner_.reset();
   }
 
   bool empty() const { return size_ == 0; }
@@ -153,6 +172,7 @@ class Array<std::string_view> final {
     std::swap(offsets_, other.offsets_);
     std::swap(data_, other.data_);
     std::swap(size_, other.size_);
+    owner_.swap(other.owner_);
   }
 
   const iterator begin() const { return iterator(offsets_, data_, 0); }
@@ -162,6 +182,7 @@ class Array<std::string_view> final {
   const int32_t* offsets_;
   const uint8_t* data_;
   size_t size_;
+  std::shared_ptr<const void> owner_;
 };
 
 using Int32Array = Array<int32_t>;

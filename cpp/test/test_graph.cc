@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -35,6 +36,63 @@ namespace graphar {
 constexpr size_t expectedFemaleCount = 454;
 constexpr size_t expectedMaleCount = 449;
 constexpr size_t expectedTotalCount = 903;
+TEST_CASE("List arrays retain their backing storage") {
+  SECTION("Borrowed data") {
+    const int32_t offsets[] = {0, 1};
+    const uint8_t data[] = {'x'};
+    Int32Array numbers(offsets, 2);
+    StringArray strings(offsets, data, 1);
+    REQUIRE(numbers.data() == offsets);
+    REQUIRE(strings[0] == "x");
+  }
+
+  SECTION("Numeric values") {
+    auto values = std::make_shared<std::vector<int32_t>>(2, 7);
+    values->back() = 11;
+    std::weak_ptr<const void> lifetime = values;
+    Int32Array array(values->data(), values->size(), values);
+    REQUIRE(array.data() == values->data());
+
+    auto copy = array;
+    values.reset();
+    array.clear();
+    REQUIRE_FALSE(lifetime.expired());
+    REQUIRE(copy[1] == 11);
+
+    Int32Array other;
+    other = std::move(copy);
+    REQUIRE(copy.empty());
+    REQUIRE_FALSE(lifetime.expired());
+    REQUIRE(other[0] == 7);
+    other.clear();
+    REQUIRE(lifetime.expired());
+  }
+
+  SECTION("String offsets and data") {
+    arrow::StringBuilder builder;
+    REQUIRE(builder.Append("one").ok());
+    REQUIRE(builder.Append("two").ok());
+    std::shared_ptr<arrow::StringArray> values;
+    REQUIRE(builder.Finish(&values).ok());
+    std::weak_ptr<const void> lifetime = values;
+    StringArray array(values->raw_value_offsets(), values->raw_data(),
+                      values->length(), values);
+    REQUIRE(array.offsets() == values->raw_value_offsets());
+    REQUIRE(array.data() == values->raw_data());
+
+    StringArray other;
+    array.swap(other);
+    values.reset();
+    array.clear();
+    REQUIRE_FALSE(lifetime.expired());
+    auto moved = std::move(other);
+    REQUIRE(other.empty());
+    REQUIRE(moved[1] == "two");
+    moved.clear();
+    REQUIRE(lifetime.expired());
+  }
+}
+
 TEST_CASE_METHOD(GlobalFixture, "Graph") {
   // read file and construct graph info
   std::string path =
@@ -209,10 +267,10 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     if (data_type->id() == Type::LIST &&
         data_type->value_type()->id() == Type::FLOAT) {
       for (auto it = vertices->begin(); it != vertices->end(); ++it) {
-        auto vertex = *it;
-        auto float_array = vertex.property<FloatArray>(list_property).value();
+        // The temporary vertex is destroyed before the first read.
+        auto float_array = (*it).property<FloatArray>(list_property).value();
         for (size_t i = 0; i < float_array.size(); i++) {
-          REQUIRE(float_array[i] == static_cast<float>(vertex.id()) + i);
+          REQUIRE(float_array[i] == static_cast<float>(it.id()) + i);
         }
         count++;
       }
