@@ -526,6 +526,79 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     auto maybe_labels = invalid_it.label();
     REQUIRE(maybe_labels.has_error());
     REQUIRE(maybe_labels.error().IsIndexError());
+
+    // end() and negative offsets on a filtered collection must return
+    // IndexError rather than indexing outside filtered_ids_
+    for (auto filtered_oob : {vertices->end(), vertices->begin() + (-1)}) {
+      auto filtered_oob_has_label = filtered_oob.hasLabel("university");
+      REQUIRE(filtered_oob_has_label.has_error());
+      REQUIRE(filtered_oob_has_label.error().IsIndexError());
+      auto filtered_oob_labels = filtered_oob.label();
+      REQUIRE(filtered_oob_labels.has_error());
+      REQUIRE(filtered_oob_labels.error().IsIndexError());
+    }
+
+    // vertex types without declared labels must return empty labels and
+    // KeyError for hasLabel instead of dereferencing an uninitialized reader
+    auto maybe_persons = VerticesCollection::Make(graph_info, "person");
+    REQUIRE(!maybe_persons.has_error());
+    auto persons = maybe_persons.value();
+    auto person_it = persons->begin();
+    auto person_labels = person_it.label();
+    REQUIRE(!person_labels.has_error());
+    REQUIRE(person_labels.value().empty());
+    auto person_has_label = person_it.hasLabel("university");
+    REQUIRE(person_has_label.has_error());
+    REQUIRE(person_has_label.error().IsKeyError());
+
+    auto person_end = persons->end();
+    auto person_end_labels = person_end.label();
+    REQUIRE(person_end_labels.has_error());
+    REQUIRE(person_end_labels.error().IsIndexError());
+    auto person_end_has_label = person_end.hasLabel("university");
+    REQUIRE(person_end_has_label.has_error());
+    REQUIRE(person_end_has_label.error().IsIndexError());
+
+    // vertex types with neither property groups nor labels must still reject
+    // negative and past-the-end offsets with IndexError
+    const std::string bare_prefix = "/tmp/vertex_iter_no_props_no_labels/";
+    std::filesystem::remove_all(bare_prefix);
+    auto version = InfoVersion::Parse("gar/v1").value();
+    auto bare_vertex_info =
+        CreateVertexInfo("bare", 4, {}, {}, "vertex/bare/", version);
+    REQUIRE(bare_vertex_info->IsValidated());
+    std::string bare_base_dir;
+    auto bare_fs = FileSystemFromUriOrPath(bare_prefix, &bare_base_dir).value();
+    std::string bare_num_path =
+        bare_base_dir + bare_vertex_info->GetVerticesNumFilePath().value();
+    REQUIRE(bare_fs->WriteValueToFile<IdType>(3, bare_num_path).ok());
+    auto bare_graph_info = CreateGraphInfo("bare_graph", {bare_vertex_info}, {},
+                                           {}, bare_prefix, version);
+    auto bare_vertices =
+        VerticesCollection::Make(bare_graph_info, "bare").value();
+    REQUIRE(bare_vertices->size() == 3);
+
+    for (IdType valid_id : {IdType{0}, IdType{2}}) {
+      auto valid_it = bare_vertices->find(valid_id);
+      auto valid_labels = valid_it.label();
+      REQUIRE(!valid_labels.has_error());
+      REQUIRE(valid_labels.value().empty());
+      auto valid_has_label = valid_it.hasLabel("x");
+      REQUIRE(valid_has_label.has_error());
+      REQUIRE(valid_has_label.error().IsKeyError());
+    }
+
+    for (auto invalid_bare_it :
+         {bare_vertices->find(-1), bare_vertices->end(), bare_vertices->find(3),
+          VertexIter(bare_vertex_info, bare_prefix, 3, {})}) {
+      auto invalid_labels = invalid_bare_it.label();
+      REQUIRE(invalid_labels.has_error());
+      REQUIRE(invalid_labels.error().IsIndexError());
+      auto invalid_has_label = invalid_bare_it.hasLabel("x");
+      REQUIRE(invalid_has_label.has_error());
+      REQUIRE(invalid_has_label.error().IsIndexError());
+    }
+    std::filesystem::remove_all(bare_prefix);
   }
 
   SECTION("FilterFilteredCollectionKeepsOrder") {

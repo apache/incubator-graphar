@@ -112,15 +112,39 @@ Vertex::Vertex(IdType id,
   }
 }
 
-Result<bool> VertexIter::hasLabel(const std::string& label) noexcept {
-  std::shared_ptr<arrow::ChunkedArray> column(nullptr);
-  if (is_filtered_) {
-    GAR_RETURN_NOT_OK(label_reader_.seek(filtered_ids_[cur_offset_]));
-  } else {
-    GAR_RETURN_NOT_OK(label_reader_.seek(cur_offset_));
+Result<IdType> VertexIter::ResolveLabelVertexId() noexcept {
+  if (is_filtered_ &&
+      (cur_offset_ < 0 ||
+       cur_offset_ >= static_cast<IdType>(filtered_ids_.size()))) {
+    return Status::IndexError("Vertex iterator offset ", cur_offset_,
+                              " is out of range.");
   }
+  IdType target_id = is_filtered_ ? filtered_ids_[cur_offset_] : cur_offset_;
+  if (labels_.empty()) {
+    if (vertex_num_ >= 0) {
+      if (target_id < 0 || target_id >= vertex_num_) {
+        return Status::IndexError("Internal vertex id ", target_id,
+                                  " is out of range.");
+      }
+    } else if (!readers_.empty()) {
+      GAR_RETURN_NOT_OK(readers_[0].seek(target_id));
+    } else if (target_id < 0) {
+      return Status::IndexError("Internal vertex id ", target_id,
+                                " is out of range.");
+    }
+  }
+  return target_id;
+}
+
+Result<bool> VertexIter::hasLabel(const std::string& label) noexcept {
+  GAR_ASSIGN_OR_RAISE(auto target_id, ResolveLabelVertexId());
+  if (labels_.empty()) {
+    return Status::KeyError("label with name ", label,
+                            " does not exist in the vertex.");
+  }
+  GAR_RETURN_NOT_OK(label_reader_.seek(target_id));
   GAR_ASSIGN_OR_RAISE(auto chunk_table, label_reader_.GetLabelChunk());
-  column = util::GetArrowColumnByName(chunk_table, label);
+  auto column = util::GetArrowColumnByName(chunk_table, label);
   if (column != nullptr) {
     auto array = util::GetArrowArrayByChunkIndex(column, 0);
     auto bool_array = std::dynamic_pointer_cast<arrow::BooleanArray>(array);
@@ -131,16 +155,15 @@ Result<bool> VertexIter::hasLabel(const std::string& label) noexcept {
 }
 
 Result<std::vector<std::string>> VertexIter::label() noexcept {
-  std::shared_ptr<arrow::ChunkedArray> column(nullptr);
+  GAR_ASSIGN_OR_RAISE(auto target_id, ResolveLabelVertexId());
   std::vector<std::string> vertex_label;
-  if (is_filtered_) {
-    GAR_RETURN_NOT_OK(label_reader_.seek(filtered_ids_[cur_offset_]));
-  } else {
-    GAR_RETURN_NOT_OK(label_reader_.seek(cur_offset_));
+  if (labels_.empty()) {
+    return vertex_label;
   }
+  GAR_RETURN_NOT_OK(label_reader_.seek(target_id));
   GAR_ASSIGN_OR_RAISE(auto chunk_table, label_reader_.GetLabelChunk());
-  for (auto label : labels_) {
-    column = util::GetArrowColumnByName(chunk_table, label);
+  for (const auto& label : labels_) {
+    auto column = util::GetArrowColumnByName(chunk_table, label);
     if (column != nullptr) {
       auto array = util::GetArrowArrayByChunkIndex(column, 0);
       auto bool_array = std::dynamic_pointer_cast<arrow::BooleanArray>(array);

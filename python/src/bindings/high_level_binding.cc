@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include "pybind11/operators.h"
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "utils/pybind_util.h"
@@ -91,6 +92,21 @@ extern "C" void bind_high_level_api(pybind11::module_& m) {
              ++it;
              return vertex;
            })
+      .def(py::self == py::self)
+      .def(py::self != py::self)
+      .def(
+          "__add__",
+          [](graphar::VertexIter& self, graphar::IdType offset) {
+            return self + offset;
+          },
+          py::is_operator())
+      .def(
+          "__iadd__",
+          [](py::object self, graphar::IdType offset) {
+            self.cast<graphar::VertexIter&>() += offset;
+            return self;
+          },
+          py::is_operator())
       .def("id", &graphar::VertexIter::id)
       .def("property",
            [](graphar::VertexIter& self, const std::string& property) {
@@ -106,7 +122,16 @@ extern "C" void bind_high_level_api(pybind11::module_& m) {
                      "Unsupported property type or property not found");
                }
              }
-           });
+           })
+      .def(
+          "hasLabel",
+          [](graphar::VertexIter& self, const std::string& label) {
+            return ThrowOrReturn(self.hasLabel(label));
+          },
+          py::arg("label"))
+      .def("label", [](graphar::VertexIter& self) {
+        return ThrowOrReturn(self.label());
+      });
 
   // Bind VerticesCollection class
   auto vertices_collection =
