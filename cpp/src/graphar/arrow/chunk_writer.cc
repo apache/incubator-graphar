@@ -185,7 +185,8 @@ Status VertexPropertyWriter::WriteChunk(
   }
 
   std::vector<int> indices({indice});
-  for (auto& property : property_group->GetProperties()) {
+  std::vector<std::string> no_dictionary_columns;
+  for (const auto& property : property_group->GetProperties()) {
     int indice = schema->GetFieldIndex(property.name);
     if (indice == -1) {
       return Status::Invalid("Column named ", property.name,
@@ -194,13 +195,17 @@ Status VertexPropertyWriter::WriteChunk(
                              " does not exist in the input table.");
     }
     indices.push_back(indice);
+    if (property.is_primary) {
+      no_dictionary_columns.push_back(property.name);
+    }
   }
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto in_table,
                                        input_table->SelectColumns(indices));
   GAR_ASSIGN_OR_RAISE(auto suffix,
                       vertex_info_->GetFilePath(property_group, chunk_index));
   std::string path = prefix_ + suffix;
-  return fs_->WriteTableToFile(in_table, file_type, path, options_);
+  return fs_->WriteTableToFile(in_table, file_type, path, options_,
+                               no_dictionary_columns);
 }
 
 Status VertexPropertyWriter::WriteChunk(
@@ -752,8 +757,9 @@ Status EdgeChunkWriter::WritePropertyChunk(
 
   std::vector<int> indices;
   indices.clear();
+  std::vector<std::string> no_dictionary_columns;
   auto schema = input_table->schema();
-  for (auto& property : property_group->GetProperties()) {
+  for (const auto& property : property_group->GetProperties()) {
     int indice = schema->GetFieldIndex(property.name);
     if (indice == -1) {
       return Status::Invalid("Column named ", property.name,
@@ -762,13 +768,17 @@ Status EdgeChunkWriter::WritePropertyChunk(
                              " does not exist in the input table.");
     }
     indices.push_back(indice);
+    if (property.is_primary) {
+      no_dictionary_columns.push_back(property.name);
+    }
   }
   auto in_table = input_table->SelectColumns(indices).ValueOrDie();
   GAR_ASSIGN_OR_RAISE(auto suffix, edge_info_->GetPropertyFilePath(
                                        property_group, adj_list_type_,
                                        vertex_chunk_index, chunk_index));
   std::string path = prefix_ + suffix;
-  return fs_->WriteTableToFile(in_table, file_type, path, options_);
+  return fs_->WriteTableToFile(in_table, file_type, path, options_,
+                               no_dictionary_columns);
 }
 
 Status EdgeChunkWriter::WritePropertyChunk(
