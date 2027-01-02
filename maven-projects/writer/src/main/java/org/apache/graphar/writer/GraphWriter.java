@@ -30,6 +30,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import org.apache.graphar.core.ChunkMath;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
@@ -47,11 +49,11 @@ import org.apache.graphar.storage.Storage;
  * graphar-info}, chunk arithmetic from {@code graphar-core}, GraphAr control files from a {@link
  * Storage}, and every data chunk from a format-specific {@link PhysicalWriter}.
  *
- * <p>This writer publishes the property group chunks and the count file of one vertex type, and the
- * ordered adjacency layouts of one edge type: adjacency chunks, offset chunks, edge property group
- * chunks, the per-partition edge count files and the vertex count file. Graph metadata files are
- * not written. Only Parquet layouts and property groups are accepted, and a vertex type or a layout
- * must be written whole in one call.
+ * <p>This writer publishes the property group chunks, the label chunks and the count file of one
+ * vertex type, and the ordered adjacency layouts of one edge type: adjacency chunks, offset chunks,
+ * edge property group chunks, the per-partition edge count files and the vertex count file. Graph
+ * metadata files are not written. Only Parquet layouts and property groups are accepted, and a
+ * vertex type or a layout must be written whole in one call.
  */
 public final class GraphWriter {
     private final GraphInfo graphInfo;
@@ -296,9 +298,9 @@ public final class GraphWriter {
      * @return the number of vertices written
      * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
      *     already published and this writer does not overwrite
-     * @throws IllegalArgumentException if the vertex type is not declared or is not stored as
-     *     Parquet, or if a vertex has property values that do not match the declared names, types,
-     *     cardinality and nullability
+     * @throws IllegalArgumentException if the vertex type is not declared, declares labels or is
+     *     not stored as Parquet, or if a vertex has property values that do not match the declared
+     *     names, types, cardinality and nullability
      * @see #writeVertices(VertexInfo, Iterator)
      */
     public long writeVertices(String vertexType, Iterator<Map<String, Object>> vertices)
@@ -307,7 +309,8 @@ public final class GraphWriter {
     }
 
     /**
-     * Writes every vertex of one vertex type.
+     * Writes every vertex of one vertex type that declares no labels. Use {@link
+     * #writeVertexRecords(VertexInfo, Iterator)} for a type with labels.
      *
      * <p>The first vertex gets index 0 and every next one the following index. Each vertex chunk is
      * written as one chunk per property group, all from the same vertices, so the groups cannot
@@ -322,11 +325,69 @@ public final class GraphWriter {
      * @return the number of vertices written
      * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
      *     already published and this writer does not overwrite
-     * @throws IllegalArgumentException if the vertex type is not stored as Parquet, if two outputs
-     *     of the graph's vertex types share a path, or if a vertex is null or has property values
-     *     that do not match the declared names, types, cardinality and nullability
+     * @throws IllegalArgumentException if the vertex type declares labels or is not stored as
+     *     Parquet, if two outputs of the graph's vertex types share a path, or if a vertex is null
+     *     or has property values that do not match the declared names, types, cardinality and
+     *     nullability
      */
     public long writeVertices(VertexInfo vertexInfo, Iterator<Map<String, Object>> vertices)
+            throws IOException {
+        Objects.requireNonNull(vertexInfo, "Vertex info cannot be null.");
+        if (!vertexInfo.getLabels().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Vertex type '"
+                            + vertexInfo.getType()
+                            + "' declares the labels "
+                            + vertexInfo.getLabels()
+                            + ", so its vertices must be written as vertex records.");
+        }
+        return writeVertices(vertexInfo, vertices, Function.identity(), vertex -> Set.of());
+    }
+
+    /**
+     * Writes every vertex of one declared vertex type, with its labels.
+     *
+     * @param vertexType the vertex type
+     * @param vertices the vertices in index order; consumed once
+     * @return the number of vertices written
+     * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
+     *     already published and this writer does not overwrite
+     * @throws IllegalArgumentException if the vertex type is not declared or is not stored as
+     *     Parquet, or if a vertex does not match the declared properties and labels
+     * @see #writeVertexRecords(VertexInfo, Iterator)
+     */
+    public long writeVertexRecords(String vertexType, Iterator<VertexRecord> vertices)
+            throws IOException {
+        return writeVertexRecords(graphInfo.getVertexInfo(vertexType), vertices);
+    }
+
+    /**
+     * Writes every vertex of one vertex type, with its labels.
+     *
+     * <p>Property groups and the count file are written as by {@link #writeVertices(VertexInfo,
+     * Iterator)}. If the type declares labels, each vertex chunk also gets one label chunk, which
+     * holds a boolean column per declared label. A type without labels gets no label chunks.
+     *
+     * @param vertexInfo the vertex metadata
+     * @param vertices the vertices in index order; consumed once
+     * @return the number of vertices written
+     * @throws IOException if a chunk or the count file cannot be written, or the vertex type was
+     *     already published and this writer does not overwrite
+     * @throws IllegalArgumentException if the vertex type is not stored as Parquet, if two outputs
+     *     of the graph's vertex types share a path, or if a vertex is null, carries an undeclared
+     *     label or has property values that do not match the declared names, types, cardinality and
+     *     nullability
+     */
+    public long writeVertexRecords(VertexInfo vertexInfo, Iterator<VertexRecord> vertices)
+            throws IOException {
+        return writeVertices(vertexInfo, vertices, VertexRecord::properties, VertexRecord::labels);
+    }
+
+    private <V> long writeVertices(
+            VertexInfo vertexInfo,
+            Iterator<V> vertices,
+            Function<V, Map<String, Object>> propertiesOf,
+            Function<V, Set<String>> labelsOf)
             throws IOException {
         Objects.requireNonNull(vertexInfo, "Vertex info cannot be null.");
         Objects.requireNonNull(vertices, "Vertices cannot be null.");
@@ -348,7 +409,7 @@ public final class GraphWriter {
         }
         long count =
                 new VertexChunkWriter(vertexInfo, files, physicalWriter, writeMode, groups)
-                        .write(vertices);
+                        .write(vertices, propertiesOf, labelsOf);
         files.writeLong(countUri, count);
         return count;
     }
@@ -378,6 +439,9 @@ public final class GraphWriter {
                     owners,
                     files.resolve(vertexInfo.getPropertyGroupChunkUri(group, 0)),
                     "property group " + group + type);
+        }
+        if (!vertexInfo.getLabels().isEmpty()) {
+            requireUnowned(owners, files.resolve(vertexInfo.getLabelChunkUri(0)), "labels" + type);
         }
     }
 

@@ -21,7 +21,7 @@ The pure-Java GraphAr SDK reads and writes GraphAr datasets without JNI or a nat
 | `graphar-io-orc` | ORC backend for `graphar-io-api` |
 | `graphar-core` | Chunk and edge-range arithmetic |
 | `graphar-reader` | Vertex, edge and neighbor reads |
-| `graphar-writer` | Edge chunk writes |
+| `graphar-writer` | Vertex, label and edge chunk writes |
 | `graphar-validator` | Checks a dataset against its metadata |
 
 All modules require Java 11 or later.
@@ -185,6 +185,24 @@ for (long partition = 0; partition < partitions; partition++) {
     }
 }
 ```
+
+## Write vertices
+
+`GraphWriter` writes one whole vertex type in one call: the property chunks, the label chunks and, last, the `vertex_count` file. The first vertex gets the internal ID 0, the next one 1, and so on. At most one vertex chunk is held in memory.
+
+```java
+GraphWriter writer =
+        new GraphWriter(ldbc.graphInfo(), output.toUri(), storage, new ParquetPhysicalWriter(storage));
+List<VertexRecord> records =
+        List.of(
+                new VertexRecord(
+                        Map.of("id", 1L, "name", "MIT", "url", "https://www.mit.edu"),
+                        List.of("university")));
+
+long written = writer.writeVertexRecords("organisation", records.iterator());
+```
+
+A `VertexRecord` must have a value for every declared property and may carry only declared labels. If the vertex type declares no labels, `writeVertices` accepts plain property maps instead.
 
 ## Write edges
 
