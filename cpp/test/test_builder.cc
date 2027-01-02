@@ -32,9 +32,11 @@
 #include "arrow/io/api.h"
 #include "arrow/stl.h"
 #include "arrow/util/uri.h"
+#include "graphar/general_params.h"
 #include "graphar/util.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/writer.h"
+#include "parquet/schema.h"
 
 #include "./util.h"
 #include "graphar/api/high_level_writer.h"
@@ -458,8 +460,37 @@ TEST_CASE_METHOD(GlobalFixture, "test_edges_builder") {
                       std::to_string(chunk),
                   arrow::default_memory_pool(), &offset_reader)
                   .ok());
+      const auto* offset_col =
+          offset_reader->parquet_reader()->metadata()->schema()->Column(0);
+      REQUIRE(offset_col->schema_node()->is_required());
+      REQUIRE(offset_col->max_definition_level() == 0);
       auto offset_table = ReadParquetTable(offset_reader.get()).ValueOrDie();
       REQUIRE(offset_table->num_rows() == rows);
+      REQUIRE_FALSE(offset_table->schema()->field(0)->nullable());
+    }
+
+    // adj list index columns are written as required (non-null)
+    {
+      std::unique_ptr<parquet::arrow::FileReader> adj_reader;
+      REQUIRE(graphar::util::OpenParquetArrowReader(
+                  "/tmp/edge/person_knows_person/ordered_by_dest/adj_list/"
+                  "part0/chunk0",
+                  arrow::default_memory_pool(), &adj_reader)
+                  .ok());
+      const auto* adj_schema =
+          adj_reader->parquet_reader()->metadata()->schema();
+      REQUIRE(adj_schema->num_columns() == 2);
+      for (int i = 0; i < 2; ++i) {
+        REQUIRE(adj_schema->Column(i)->schema_node()->is_required());
+        REQUIRE(adj_schema->Column(i)->max_definition_level() == 0);
+      }
+      auto adj_table = ReadParquetTable(adj_reader.get()).ValueOrDie();
+      REQUIRE_FALSE(adj_table->schema()
+                        ->GetFieldByName(GeneralParams::kSrcIndexCol)
+                        ->nullable());
+      REQUIRE_FALSE(adj_table->schema()
+                        ->GetFieldByName(GeneralParams::kDstIndexCol)
+                        ->nullable());
     }
 
     // verify: read back and check

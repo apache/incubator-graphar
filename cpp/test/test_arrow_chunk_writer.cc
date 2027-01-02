@@ -46,6 +46,7 @@
 #include "arrow/util/uri.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/writer.h"
+#include "parquet/schema.h"
 
 #include "./util.h"
 #include "graphar/api/arrow_reader.h"
@@ -933,7 +934,13 @@ TEST_CASE("TestParquetDefaultColumnEncodings") {
                           edge_info, AdjListType::ordered_by_source, prefix)
                           .value();
     auto read_adj = adj_reader->GetChunk().value();
-    REQUIRE(read_adj->Equals(*edge_table->SelectColumns({0, 1}).ValueOrDie()));
+    auto expected_adj = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64(), false),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64(), false)}),
+        {edge_table->GetColumnByName(GeneralParams::kSrcIndexCol),
+         edge_table->GetColumnByName(GeneralParams::kDstIndexCol)});
+    REQUIRE(read_adj->Equals(*expected_adj));
 
     auto prop_reader =
         AdjListPropertyArrowChunkReader::Make(
@@ -1025,6 +1032,260 @@ TEST_CASE("TestParquetDefaultColumnEncodings") {
                           parquet::Encoding::RLE_DICTIONARY);
     RequireColumnEncoding(mixed_on, "gender", true,
                           parquet::Encoding::RLE_DICTIONARY);
+  }
+}
+
+TEST_CASE("TestEdgeIndexColumnsAreRequired") {
+  const std::string prefix = "/tmp/edge_required_columns/";
+  TempDirGuard cleanup(prefix);
+
+  auto property_group =
+      CreatePropertyGroup({Property("note", string())}, FileType::PARQUET);
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", 2, 4, 4, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET)},
+      {property_group}, "edge/", InfoVersion::Parse("gar/v1").value());
+
+  auto assert_required_parquet_columns =
+      [](const std::string& file_path,
+         const std::vector<std::string>& expected_names) {
+        std::unique_ptr<parquet::arrow::FileReader> reader;
+        REQUIRE(graphar::util::OpenParquetArrowReader(
+                    file_path, arrow::default_memory_pool(), &reader)
+                    .ok());
+        const auto* pq_schema = reader->parquet_reader()->metadata()->schema();
+        REQUIRE(pq_schema->num_columns() ==
+                static_cast<int>(expected_names.size()));
+        for (int i = 0; i < pq_schema->num_columns(); ++i) {
+          const auto* col = pq_schema->Column(i);
+          REQUIRE(col->name() == expected_names[i]);
+          REQUIRE(col->schema_node()->is_required());
+          REQUIRE(col->max_definition_level() == 0);
+        }
+        auto table = ReadParquetTable(reader.get()).ValueOrDie();
+        REQUIRE(table->num_columns() ==
+                static_cast<int>(expected_names.size()));
+        for (int i = 0; i < table->num_columns(); ++i) {
+          REQUIRE(table->schema()->field(i)->name() == expected_names[i]);
+          REQUIRE_FALSE(table->schema()->field(i)->nullable());
+          REQUIRE(table->schema()->field(i)->type()->id() ==
+                  arrow::Type::INT64);
+        }
+        return table;
+      };
+
+  SECTION("SortAndWriteTable normalizes nullable input columns") {
+    arrow::Int64Builder src_builder, dst_builder;
+    arrow::StringBuilder note_builder;
+    REQUIRE(src_builder.AppendValues({2, 0, 1}).ok());
+    REQUIRE(dst_builder.AppendValues({3, 1, 2}).ok());
+    REQUIRE(note_builder.Append("a").ok());
+    REQUIRE(note_builder.AppendNull().ok());
+    REQUIRE(note_builder.Append("c").ok());
+    // Default Arrow fields are nullable=true.
+    auto table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64()),
+             arrow::field("note", arrow::utf8())}),
+        {src_builder.Finish().ValueOrDie(), dst_builder.Finish().ValueOrDie(),
+         note_builder.Finish().ValueOrDie()});
+
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, AdjListType::ordered_by_source)
+            .value();
+    REQUIRE(writer->WriteVerticesNum(4).ok());
+    REQUIRE(writer->WriteEdgesNum(0, table->num_rows()).ok());
+    REQUIRE(writer->SortAndWriteTable(table, 0, 0).ok());
+
+    auto offset_path =
+        prefix +
+        edge_info->GetAdjListOffsetFilePath(0, AdjListType::ordered_by_source)
+            .value();
+    assert_required_parquet_columns(offset_path, {GeneralParams::kOffsetCol});
+
+    for (IdType chunk = 0; chunk < 2; ++chunk) {
+      auto adj_path = prefix + edge_info
+                                   ->GetAdjListFilePath(
+                                       0, chunk, AdjListType::ordered_by_source)
+                                   .value();
+      assert_required_parquet_columns(
+          adj_path, {GeneralParams::kSrcIndexCol, GeneralParams::kDstIndexCol});
+    }
+
+    // Property columns keep their nullability and values.
+    auto prop_path =
+        prefix + edge_info
+                     ->GetPropertyFilePath(property_group,
+                                           AdjListType::ordered_by_source, 0, 0)
+                     .value();
+    std::unique_ptr<parquet::arrow::FileReader> prop_reader;
+    REQUIRE(graphar::util::OpenParquetArrowReader(
+                prop_path, arrow::default_memory_pool(), &prop_reader)
+                .ok());
+    REQUIRE(prop_reader->parquet_reader()
+                ->metadata()
+                ->schema()
+                ->Column(0)
+                ->schema_node()
+                ->is_optional());
+
+    // Readers still read required offset and adj list columns.
+    auto offset_reader = AdjListOffsetArrowChunkReader::Make(
+                             edge_info, AdjListType::ordered_by_source, prefix)
+                             .value();
+    auto offsets = std::static_pointer_cast<arrow::Int64Array>(
+        offset_reader->GetChunk().value());
+    REQUIRE(offsets->length() == 5);
+    REQUIRE(offsets->Value(0) == 0);
+    REQUIRE(offsets->Value(1) == 1);
+    REQUIRE(offsets->Value(2) == 2);
+    REQUIRE(offsets->Value(3) == 3);
+    REQUIRE(offsets->Value(4) == 3);
+
+    auto adj_reader = AdjListArrowChunkReader::Make(
+                          edge_info, AdjListType::ordered_by_source, prefix)
+                          .value();
+    auto neighbors = adj_reader->GetNeighbors({0, 1, 2, 3}).value();
+    REQUIRE(neighbors == std::vector<std::vector<IdType>>{{1}, {2}, {3}, {}});
+  }
+
+  SECTION("Direct WriteOffsetChunk and WriteAdjListChunk with sliced bitmap") {
+    // Slicing past a leading null leaves a non-null validity bitmap with
+    // null_count() == 0; writing as non-nullable must still succeed.
+    arrow::Int64Builder src_builder, dst_builder, offset_builder;
+    REQUIRE(src_builder.AppendNull().ok());
+    REQUIRE(src_builder.AppendValues({0, 1}).ok());
+    REQUIRE(dst_builder.AppendNull().ok());
+    REQUIRE(dst_builder.AppendValues({2, 3}).ok());
+    REQUIRE(offset_builder.AppendNull().ok());
+    REQUIRE(offset_builder.AppendValues({0, 1, 2, 2, 2}).ok());
+    auto src_arr = src_builder.Finish().ValueOrDie()->Slice(1);
+    auto dst_arr = dst_builder.Finish().ValueOrDie()->Slice(1);
+    auto offset_arr = offset_builder.Finish().ValueOrDie()->Slice(1);
+    REQUIRE(src_arr->null_count() == 0);
+    REQUIRE(src_arr->null_bitmap() != nullptr);
+
+    auto adj_table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64())}),
+        {src_arr, dst_arr});
+    auto offset_table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kOffsetCol, arrow::int64())}),
+        {offset_arr});
+
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, AdjListType::ordered_by_source)
+            .value();
+    REQUIRE(writer->WriteOffsetChunk(offset_table, 0).ok());
+    REQUIRE(writer->WriteAdjListChunk(adj_table, 0, 0).ok());
+
+    auto offset_path =
+        prefix +
+        edge_info->GetAdjListOffsetFilePath(0, AdjListType::ordered_by_source)
+            .value();
+    auto read_offset = assert_required_parquet_columns(
+        offset_path, {GeneralParams::kOffsetCol});
+    REQUIRE(read_offset->num_rows() == 5);
+    auto read_offset_arr = std::static_pointer_cast<arrow::Int64Array>(
+        read_offset->column(0)->chunk(0));
+    REQUIRE(read_offset_arr->Value(0) == 0);
+    REQUIRE(read_offset_arr->Value(1) == 1);
+    REQUIRE(read_offset_arr->Value(2) == 2);
+    REQUIRE(read_offset_arr->Value(4) == 2);
+
+    auto adj_path =
+        prefix +
+        edge_info->GetAdjListFilePath(0, 0, AdjListType::ordered_by_source)
+            .value();
+    auto read_adj = assert_required_parquet_columns(
+        adj_path, {GeneralParams::kSrcIndexCol, GeneralParams::kDstIndexCol});
+    REQUIRE(read_adj->num_rows() == 2);
+    auto read_src_arr = std::static_pointer_cast<arrow::Int64Array>(
+        read_adj->column(0)->chunk(0));
+    auto read_dst_arr = std::static_pointer_cast<arrow::Int64Array>(
+        read_adj->column(1)->chunk(0));
+    REQUIRE(read_src_arr->Value(0) == 0);
+    REQUIRE(read_src_arr->Value(1) == 1);
+    REQUIRE(read_dst_arr->Value(0) == 2);
+    REQUIRE(read_dst_arr->Value(1) == 3);
+  }
+
+  SECTION("Reject nulls in offset, src, and dst columns") {
+    auto validate_level =
+        GENERATE(ValidateLevel::no_validate, ValidateLevel::strong_validate);
+    CAPTURE(validate_level);
+
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, AdjListType::ordered_by_source,
+                              validate_level)
+            .value();
+
+    // Null in _graphArOffset
+    arrow::Int64Builder bad_offset_builder;
+    REQUIRE(bad_offset_builder.Append(0).ok());
+    REQUIRE(bad_offset_builder.AppendNull().ok());
+    auto bad_offset_table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kOffsetCol, arrow::int64())}),
+        {bad_offset_builder.Finish().ValueOrDie()});
+    REQUIRE(writer->WriteOffsetChunk(bad_offset_table, 0).IsInvalid());
+    auto offset_path =
+        prefix +
+        edge_info->GetAdjListOffsetFilePath(0, AdjListType::ordered_by_source)
+            .value();
+    REQUIRE_FALSE(std::filesystem::exists(offset_path));
+
+    // Null in _graphArSrcIndex
+    arrow::Int64Builder bad_src_builder, good_dst_builder;
+    REQUIRE(bad_src_builder.Append(0).ok());
+    REQUIRE(bad_src_builder.AppendNull().ok());
+    REQUIRE(good_dst_builder.AppendValues({1, 2}).ok());
+    auto bad_src_table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64())}),
+        {bad_src_builder.Finish().ValueOrDie(),
+         good_dst_builder.Finish().ValueOrDie()});
+    REQUIRE(writer->WriteAdjListChunk(bad_src_table, 0, 0).IsInvalid());
+    REQUIRE(writer->SortAndWriteAdjListTable(bad_src_table, 0, 0).IsInvalid());
+    REQUIRE_FALSE(std::filesystem::exists(offset_path));
+
+    // Null in _graphArDstIndex (single chunk and second chunk of a table)
+    arrow::Int64Builder good_src_builder, bad_dst_builder;
+    arrow::StringBuilder note_builder;
+    REQUIRE(good_src_builder.AppendValues({0, 1, 2}).ok());
+    REQUIRE(bad_dst_builder.AppendValues({1, 2}).ok());
+    REQUIRE(bad_dst_builder.AppendNull().ok());
+    REQUIRE(note_builder.AppendValues({"a", "b", "c"}).ok());
+    auto bad_dst_table = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64()),
+             arrow::field("note", arrow::utf8())}),
+        {good_src_builder.Finish().ValueOrDie(),
+         bad_dst_builder.Finish().ValueOrDie(),
+         note_builder.Finish().ValueOrDie()});
+    REQUIRE(writer->WriteAdjListChunk(bad_dst_table->Slice(1, 2), 0, 0)
+                .IsInvalid());
+    REQUIRE(writer->WriteAdjListTable(bad_dst_table, 0, 0).IsInvalid());
+    REQUIRE(writer->WriteTable(bad_dst_table, 0, 0).IsInvalid());
+    REQUIRE(writer->SortAndWriteAdjListTable(bad_dst_table, 0, 0).IsInvalid());
+    REQUIRE(writer->SortAndWriteTable(bad_dst_table, 0, 0).IsInvalid());
+    auto adj_path =
+        prefix +
+        edge_info->GetAdjListFilePath(0, 0, AdjListType::ordered_by_source)
+            .value();
+    auto prop_path =
+        prefix + edge_info
+                     ->GetPropertyFilePath(property_group,
+                                           AdjListType::ordered_by_source, 0, 0)
+                     .value();
+    REQUIRE_FALSE(std::filesystem::exists(adj_path));
+    REQUIRE_FALSE(std::filesystem::exists(prop_path));
+    REQUIRE_FALSE(std::filesystem::exists(offset_path));
   }
 }
 

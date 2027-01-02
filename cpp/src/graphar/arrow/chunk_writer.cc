@@ -43,6 +43,46 @@
 #include "graphar/util.h"
 
 namespace graphar {
+namespace {
+
+Result<std::shared_ptr<arrow::Table>> SelectNonNullableColumns(
+    const std::shared_ptr<arrow::Table>& input_table,
+    const std::vector<int>& indices) {
+  auto schema = input_table->schema();
+  std::vector<std::shared_ptr<arrow::Field>> fields;
+  std::vector<std::shared_ptr<arrow::ChunkedArray>> columns;
+  fields.reserve(indices.size());
+  columns.reserve(indices.size());
+  for (int index : indices) {
+    auto field = schema->field(index);
+    auto column = input_table->column(index);
+    if (column->null_count() > 0) {
+      return Status::Invalid("Column ", field->name(),
+                             " cannot contain null values.");
+    }
+    fields.push_back(field->nullable() ? field->WithNullable(false) : field);
+    columns.push_back(std::move(column));
+  }
+  auto out_schema =
+      std::make_shared<arrow::Schema>(std::move(fields), schema->metadata());
+  return arrow::Table::Make(std::move(out_schema), std::move(columns),
+                            input_table->num_rows());
+}
+
+Status CheckAdjListColumnsNonNull(
+    const std::shared_ptr<arrow::Table>& input_table) {
+  for (const char* name :
+       {GeneralParams::kSrcIndexCol, GeneralParams::kDstIndexCol}) {
+    auto column = input_table->GetColumnByName(name);
+    if (column != nullptr && column->null_count() > 0) {
+      return Status::Invalid("Column ", name, " cannot contain null values.");
+    }
+  }
+  return Status::OK();
+}
+
+}  // namespace
+
 // common methods
 
 // implementations for VertexPropertyChunkWriter
@@ -707,7 +747,8 @@ Status EdgeChunkWriter::WriteOffsetChunk(
     return Status::Invalid("The offset column ", GeneralParams::kOffsetCol,
                            " does not exist in the input table");
   }
-  auto in_table = input_table->SelectColumns({index}).ValueOrDie();
+  GAR_ASSIGN_OR_RAISE(auto in_table,
+                      SelectNonNullableColumns(input_table, {index}));
   GAR_ASSIGN_OR_RAISE(auto suffix, edge_info_->GetAdjListOffsetFilePath(
                                        vertex_chunk_index, adj_list_type_));
   std::string path = prefix_ + suffix;
@@ -737,7 +778,8 @@ Status EdgeChunkWriter::WriteAdjListChunk(
                            " does not exist in the input table");
   }
   indices.push_back(index);
-  auto in_table = input_table->SelectColumns(indices).ValueOrDie();
+  GAR_ASSIGN_OR_RAISE(auto in_table,
+                      SelectNonNullableColumns(input_table, indices));
 
   GAR_ASSIGN_OR_RAISE(
       auto suffix, edge_info_->GetAdjListFilePath(vertex_chunk_index,
@@ -805,6 +847,7 @@ Status EdgeChunkWriter::WriteChunk(
 Status EdgeChunkWriter::WriteAdjListTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  GAR_RETURN_NOT_OK(CheckAdjListColumnsNonNull(input_table));
   int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
@@ -850,6 +893,7 @@ Status EdgeChunkWriter::WritePropertyTable(
 Status EdgeChunkWriter::WriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  GAR_RETURN_NOT_OK(CheckAdjListColumnsNonNull(input_table));
   int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
@@ -864,6 +908,7 @@ Status EdgeChunkWriter::WriteTable(
 Status EdgeChunkWriter::SortAndWriteAdjListTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  GAR_RETURN_NOT_OK(CheckAdjListColumnsNonNull(input_table));
   GAR_ASSIGN_OR_RAISE(
       auto response_table,
       sortTable(input_table, getSortColumnName(adj_list_type_)));
@@ -905,6 +950,7 @@ Status EdgeChunkWriter::SortAndWritePropertyTable(
 Status EdgeChunkWriter::SortAndWriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType vertex_chunk_index,
     IdType start_chunk_index, ValidateLevel validate_level) const {
+  GAR_RETURN_NOT_OK(CheckAdjListColumnsNonNull(input_table));
   GAR_ASSIGN_OR_RAISE(
       auto response_table,
       sortTable(input_table, getSortColumnName(adj_list_type_)));
@@ -928,6 +974,10 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
     const std::string& column_name, IdType vertex_chunk_index) const {
   std::shared_ptr<arrow::ChunkedArray> column =
       input_table->GetColumnByName(column_name);
+  if (column->null_count() > 0) {
+    return Status::Invalid("Column ", column_name,
+                           " cannot contain null values.");
+  }
   int64_t array_index = 0, index = 0;
   auto ids =
       std::static_pointer_cast<arrow::Int64Array>(column->chunk(array_index));
@@ -943,8 +993,8 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
   std::vector<std::shared_ptr<arrow::Array>> arrays;
   std::vector<std::shared_ptr<arrow::Field>> schema_vector;
   std::string property = GeneralParams::kOffsetCol;
-  schema_vector.push_back(
-      arrow::field(property, DataType::DataTypeToArrowDataType(int64())));
+  schema_vector.push_back(arrow::field(
+      property, DataType::DataTypeToArrowDataType(int64()), false));
 
   int64_t global_index = 0;
   for (IdType i = begin_index; i < end_index; i++) {
@@ -960,11 +1010,6 @@ Result<std::shared_ptr<arrow::Table>> EdgeChunkWriter::getOffsetTable(
         ids = std::static_pointer_cast<arrow::Int64Array>(
             column->chunk(array_index));
         index = 0;
-      }
-      if (ids->IsNull(index) || !ids->IsValid(index)) {
-        index++;
-        global_index++;
-        continue;
       }
       int64_t x = ids->Value(index);
       if (x <= i) {
