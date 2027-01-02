@@ -23,14 +23,18 @@ import static org.apache.graphar.writer.TestGraphs.BY_DEST;
 import static org.apache.graphar.writer.TestGraphs.BY_SOURCE;
 import static org.apache.graphar.writer.TestGraphs.edgeOf;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
+import java.net.URI;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.apache.graphar.info.AdjacentList;
 import org.apache.graphar.info.EdgeInfo;
 import org.apache.graphar.info.GraphInfo;
 import org.apache.graphar.info.Property;
@@ -48,6 +52,7 @@ import org.junit.rules.TemporaryFolder;
 /** Inputs the writer must refuse explicitly, before it publishes anything. */
 public class GraphWriterRejectionTest {
     private static final long VERTICES = 8;
+    private static final Property WEIGHT = new Property("weight", DataType.DOUBLE, false, true);
 
     @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
@@ -146,6 +151,94 @@ public class GraphWriterRejectionTest {
             assertTrue(error.getMessage(), error.getMessage().contains("write the same file"));
             assertEquals(List.of(), TestGraphs.files(root));
         }
+    }
+
+    @Test
+    public void rejectsEdgeTypesThatShareAPathBeforeWriting() throws Exception {
+        EdgeInfo[][] cases = {
+            {edgeType("knows", "same/", "by_source/"), edgeType("likes", "same/", "by_source/")},
+            {
+                edgeType("knows", "same/", "by_source/"),
+                edgeType("likes", "x/../same/", "by_source/")
+            },
+            {edgeType("knows", "./", "by_source/"), edgeType("likes", "x/../", "by_source/")},
+            {
+                edgeType("knows", "a/", "by_source/", TestGraphs.group("b/adj_list/", WEIGHT)),
+                edgeType("likes", "a/by_source/", "b/", TestGraphs.group("weight/", WEIGHT))
+            }
+        };
+        for (EdgeInfo[] types : cases) {
+            for (WriteMode mode : List.of(WriteMode.CREATE_NEW, WriteMode.OVERWRITE)) {
+                for (EdgeInfo written : types) {
+                    Path root = temporaryFolder.newFolder().toPath();
+
+                    IllegalArgumentException error =
+                            assertThrows(
+                                    IllegalArgumentException.class,
+                                    () -> writeOne(types, written, root, mode));
+
+                    assertTrue(
+                            error.getMessage(), error.getMessage().contains("write the same file"));
+                    assertTrue(error.getMessage(), error.getMessage().contains("'person_knows_"));
+                    assertTrue(error.getMessage(), error.getMessage().contains("'person_likes_"));
+                    assertEquals(List.of(), TestGraphs.files(root));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void writesEdgeTypesWithSeparatePathsNextToAnInvalidOne() throws Exception {
+        EdgeInfo knows = edgeType("knows", "knows/", "by_source/");
+        EdgeInfo likes = edgeType("likes", "likes/", "by_source/");
+        EdgeInfo invalid = edgeType("broken", "knows/", "by_source/", TestGraphs.group("none/"));
+        assertFalse(invalid.isValidated());
+        EdgeInfo[] types = {knows, likes, invalid};
+        Path root = temporaryFolder.newFolder().toPath();
+
+        writeOne(types, knows, root, WriteMode.CREATE_NEW);
+        writeOne(types, likes, root, WriteMode.CREATE_NEW);
+
+        assertEquals(
+                List.of(List.of(1L, 2L)), TestGraphs.adjacency(root.resolve("knows/by_source"), 0));
+        assertEquals(
+                List.of(List.of(1L, 2L)), TestGraphs.adjacency(root.resolve("likes/by_source"), 0));
+    }
+
+    private static EdgeInfo edgeType(
+            String type, String prefix, String layoutPrefix, PropertyGroup... groups) {
+        return new EdgeInfo(
+                "person",
+                type,
+                "person",
+                3,
+                4,
+                4,
+                true,
+                URI.create(prefix),
+                "gar/v1",
+                List.of(new AdjacentList(BY_SOURCE, FileType.PARQUET, layoutPrefix)),
+                Arrays.asList(groups));
+    }
+
+    private static void writeOne(EdgeInfo[] types, EdgeInfo written, Path root, WriteMode mode)
+            throws IOException {
+        GraphInfo graph =
+                new GraphInfo("tiny", List.of(), Arrays.asList(types), root.toUri(), "gar/v1");
+        EdgeRecord edge =
+                written.getPropertyGroupNum() == 0 ? edgeOf(1, 2) : edgeOf(1, 2, "weight", 0.5);
+        new GraphWriter(
+                        graph,
+                        root.toUri(),
+                        TestGraphs.STORAGE,
+                        new ParquetPhysicalWriter(TestGraphs.STORAGE),
+                        mode)
+                .writeEdges(
+                        written,
+                        BY_SOURCE,
+                        VERTICES,
+                        List.of(edge).iterator(),
+                        EdgeWriteOptions.defaults());
     }
 
     @Test
