@@ -20,7 +20,9 @@
 package org.apache.graphar
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
+import java.nio.file.{Files, Paths}
+
+import org.apache.graphar.reader.VertexReader
 
 class GraphInfoSuite extends BaseTestSuite {
 
@@ -405,7 +407,11 @@ class GraphInfoSuite extends BaseTestSuite {
     assertThrows[IllegalArgumentException](edge_info.isNullableKey("not_exist"))
   }
 
-  private def writeMetadata(vertex: String, edge: String): String = {
+  private def writeMetadata(
+      vertex: String,
+      edge: String,
+      prefix: String = ""
+  ): String = {
     val root = Files.createTempDirectory("graphar-metadata")
     def write(name: String, content: String): String =
       Files
@@ -423,7 +429,7 @@ class GraphInfoSuite extends BaseTestSuite {
         |edges: [knows.edge.yml]
         |version: gar/v1
         |future: {nested: [1, 2]}
-        |"""
+        |""" + prefix
     )
   }
 
@@ -460,6 +466,123 @@ class GraphInfoSuite extends BaseTestSuite {
       |version: gar/v1
       |future: true
       |"""
+
+  test("a relative prefix is resolved against the directory of the yaml file") {
+    def loadedPrefix(prefix: String): (String, String) = {
+      val path = writeMetadata(
+        vertexWithUnknownFields,
+        edgeWithUnknownFields,
+        "prefix: " + prefix
+      )
+      val graph_info = GraphInfo.loadGraphInfo(path, spark)
+      assert(graph_info.getVertexInfos().contains("person"))
+      assert(graph_info.getEdgeInfos().size == 1)
+      (graph_info.getPrefix, path.stripSuffix("tiny.graph.yml"))
+    }
+
+    for (prefix <- Seq("./", ".", "''")) {
+      val (loaded, directory) = loadedPrefix(prefix)
+      assert(loaded == directory)
+    }
+    for (prefix <- Seq("data/", "data", "./data/", "other/../data/")) {
+      val (loaded, directory) = loadedPrefix(prefix)
+      assert(loaded == directory + "data/")
+    }
+  }
+
+  test("chunks are found through a relative prefix") {
+    val data = Paths.get(testData, "ldbc_sample", "parquet").toRealPath()
+    val root = Files.createTempDirectory("graphar-relative").toRealPath()
+    Files.copy(
+      data.resolve("person.vertex.yml"),
+      root.resolve("person.vertex.yml")
+    )
+    val yaml =
+      s"""name: relative
+         |prefix: ${root.relativize(data)}
+         |vertices: [person.vertex.yml]
+         |version: gar/v1
+         |""".stripMargin
+    val path = Files.write(
+      root.resolve("relative.graph.yml"),
+      yaml.getBytes(StandardCharsets.UTF_8)
+    )
+
+    val graph_info = GraphInfo.loadGraphInfo(path.toString, spark)
+    val reader = new VertexReader(
+      graph_info.getPrefix,
+      graph_info.getVertexInfo("person"),
+      spark
+    )
+    assert(reader.readVerticesNumber() == 903)
+    assert(reader.readAllVertexPropertyGroups().count() == 903)
+  }
+
+  test("an absolute prefix is kept") {
+    val directory = testData + "/ldbc_sample/parquet/"
+    val path = writeMetadata(
+      vertexWithUnknownFields,
+      edgeWithUnknownFields,
+      "prefix: " + directory
+    )
+
+    val graph_info = GraphInfo.loadGraphInfo(path, spark)
+    assert(graph_info.getPrefix == directory)
+    assert(graph_info.getVertexInfo("person").getProperty_groups.size() == 1)
+  }
+
+  test("a relative path to the graph yaml does not depend on its form") {
+    val path = writeMetadata(
+      vertexWithUnknownFields,
+      edgeWithUnknownFields,
+      "prefix: data"
+    )
+    val directory = "file:" + Paths.get(path).getParent + "/"
+    val relative =
+      Paths.get("").toAbsolutePath.relativize(Paths.get(path)).toString
+    for (form <- Seq(relative, "./" + relative)) {
+      val graph_info = GraphInfo.loadGraphInfo(form, spark)
+      assert(graph_info.getPrefix == directory + "data/", form)
+      assert(graph_info.getVertexInfos().contains("person"), form)
+    }
+  }
+
+  test("a graph yaml in the working directory with a relative prefix") {
+    val name = "graphar-relative-" + System.nanoTime() + ".graph.yml"
+    val working = Paths.get("").toAbsolutePath
+    val source = Paths.get(
+      writeMetadata(vertexWithUnknownFields, edgeWithUnknownFields)
+    )
+    val copies = Seq(name, "person.vertex.yml", "knows.edge.yml")
+    val existing = copies.filter(file => Files.exists(working.resolve(file)))
+    assume(existing.isEmpty, "files already in the working directory")
+    try {
+      Files.copy(source, working.resolve(name))
+      for (file <- copies.tail) {
+        Files.copy(source.resolveSibling(file), working.resolve(file))
+      }
+      for ((prefix, expected) <- Seq("data" -> "data/", "./" -> "")) {
+        val yaml = new String(
+          Files.readAllBytes(working.resolve(name)),
+          StandardCharsets.UTF_8
+        ).replaceAll("(?m)^prefix: .*\\n", "") + "prefix: " + prefix + "\n"
+        Files.write(
+          working.resolve(name),
+          yaml.getBytes(StandardCharsets.UTF_8)
+        )
+        for (form <- Seq(name, "./" + name)) {
+          val graph_info = GraphInfo.loadGraphInfo(form, spark)
+          assert(
+            graph_info.getPrefix == "file:" + working + "/" + expected,
+            form + " with prefix " + prefix
+          )
+          assert(graph_info.getVertexInfos().contains("person"), form)
+        }
+      }
+    } finally {
+      for (file <- copies) Files.deleteIfExists(working.resolve(file))
+    }
+  }
 
   test("unknown metadata fields are ignored") {
     val graph_info = GraphInfo.loadGraphInfo(
