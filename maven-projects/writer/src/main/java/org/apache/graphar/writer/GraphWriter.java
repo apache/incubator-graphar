@@ -49,9 +49,9 @@ import org.apache.graphar.storage.Storage;
  *
  * <p>This writer publishes the property group chunks and the count file of one vertex type, and the
  * ordered adjacency layouts of one edge type: adjacency chunks, offset chunks, edge property group
- * chunks, the per-partition edge count files and the vertex count file. Graph metadata files are
- * not written. Only Parquet layouts and property groups are accepted, and a vertex type or a layout
- * must be written whole in one call.
+ * chunks, the per-partition edge count files and the vertex count file. {@link #writeMetadata}
+ * publishes the YAML files that describe the graph. Only Parquet layouts and property groups are
+ * accepted, and a vertex type or a layout must be written whole in one call.
  */
 public final class GraphWriter {
     private final GraphInfo graphInfo;
@@ -113,6 +113,43 @@ public final class GraphWriter {
      */
     public GraphInfo graphInfo() {
         return graphInfo;
+    }
+
+    /**
+     * Writes the YAML files that describe this graph: one per vertex type, one per edge type, and
+     * the graph file that refers to them.
+     *
+     * <p>The files describe the dataset under this writer's dataset root. The graph {@code prefix}
+     * is the relative path from the graph file to that root, and is left out when the graph file is
+     * in the root.
+     *
+     * <p>Vertex and edge files are written next to the graph file as {@code <type>.vertex.yml} and
+     * {@code <src>_<edge>_<dst>.edge.yml}. Locations that the graph metadata declares are not used,
+     * so metadata loaded from one dataset can be written to another without touching the first.
+     *
+     * <p>The graph file is written last. Call this method after the data is written: the graph file
+     * then marks a dataset that is ready to read.
+     *
+     * <p>With {@link WriteMode#CREATE_NEW} nothing is written when one of the files exists.
+     *
+     * @param graphYamlUri the location of the graph file; a relative URI resolves against the
+     *     dataset root
+     * @throws IllegalArgumentException if {@code graphYamlUri} is a directory, or if two metadata
+     *     files have the same location
+     * @throws IllegalStateException if the graph metadata is not valid
+     * @throws FileAlreadyExistsException if a file exists and the mode is {@link
+     *     WriteMode#CREATE_NEW}
+     * @throws IOException if a file cannot be written
+     */
+    public void writeMetadata(URI graphYamlUri) throws IOException {
+        Objects.requireNonNull(graphYamlUri, "Graph YAML URI cannot be null.");
+        ControlFiles files = new ControlFiles(storage, datasetRoot, writeMode);
+        URI graphUri = files.resolve(graphYamlUri);
+        if (graphUri.toString().endsWith("/")) {
+            throw new IllegalArgumentException(
+                    "Graph YAML URI must name a file, not the directory " + graphUri + ".");
+        }
+        new MetadataFiles(graphInfo, datasetRoot, graphUri).writeTo(files, writeMode);
     }
 
     /**
