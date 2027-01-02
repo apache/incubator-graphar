@@ -22,8 +22,6 @@ package org.apache.graphar.reader;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.graphar.info.EdgeInfo;
@@ -32,9 +30,9 @@ import org.apache.graphar.io.ReadReport;
 import org.apache.graphar.io.RowRange;
 
 /**
- * A closeable cursor over ordered topology rows, either {@code ordered_by_source} or {@code
- * ordered_by_dest}. Each row is joined with the same row of the selected edge property chunks,
- * which GraphAr aligns with the adjacency list.
+ * A closeable cursor over the topology rows of one adjacency list, in stored order. Each row is
+ * joined with the same row of the selected edge property chunks, which GraphAr aligns with the
+ * adjacency list.
  */
 public final class EdgeCursor implements AutoCloseable {
     static final String SOURCE_COLUMN = "_graphArSrcIndex";
@@ -44,10 +42,12 @@ public final class EdgeCursor implements AutoCloseable {
     private final URI datasetRoot;
     private final ChunkReaders readers;
     private final AdjListType layout;
+    private final boolean bySource;
     private final long chunkSize;
     private final List<Segment> segments;
     private final Long alignedVertex;
     private final List<PropertySelection> selections;
+    private final PropertyRow.Columns columns;
     private final List<ReadReport> reports = new ArrayList<>();
     private int segmentIndex;
     private AlignedRows rows;
@@ -67,10 +67,12 @@ public final class EdgeCursor implements AutoCloseable {
         this.datasetRoot = datasetRoot;
         this.readers = readers;
         this.layout = layout;
-        this.chunkSize = OrderedEdgeLayoutReader.chunkSizeOf(edgeInfo, layout);
+        this.bySource = EdgePartitions.bySource(layout);
+        this.chunkSize = EdgePartitions.vertexChunkSize(edgeInfo, layout);
         this.segments = List.copyOf(segments);
         this.alignedVertex = alignedVertex;
         this.selections = selections;
+        this.columns = new PropertyRow.Columns(selections);
     }
 
     /**
@@ -97,7 +99,6 @@ public final class EdgeCursor implements AutoCloseable {
                 finished.close();
                 continue;
             }
-            boolean bySource = layout == AdjListType.ordered_by_source;
             long edgeSource;
             long destination;
             if (alignedVertex != null) {
@@ -119,18 +120,25 @@ public final class EdgeCursor implements AutoCloseable {
                                     + ".");
                 }
             }
-            Map<String, Object> properties =
-                    selections.isEmpty() ? Collections.emptyMap() : new LinkedHashMap<>();
-            for (int index = 0; index < selections.size(); index++) {
-                List<String> names = selections.get(index).names;
-                for (int column = 0; column < names.size(); column++) {
-                    properties.put(names.get(column), rows.value(index + 1, column));
-                }
-            }
-            current = new GraphEdge(edgeSource, destination, properties);
+            current = new GraphEdge(edgeSource, destination, properties());
             return true;
         }
         return false;
+    }
+
+    private Map<String, Object> properties() {
+        if (selections.isEmpty()) {
+            return Map.of();
+        }
+        Object[] values = new Object[columns.size()];
+        int position = 0;
+        for (int index = 0; index < selections.size(); index++) {
+            int size = selections.get(index).names.size();
+            for (int column = 0; column < size; column++) {
+                values[position++] = rows.value(index + 1, column);
+            }
+        }
+        return new PropertyRow(columns, values);
     }
 
     /**
@@ -177,10 +185,7 @@ public final class EdgeCursor implements AutoCloseable {
                         ChunkSchemas.ADJACENCY,
                         alignedVertex == null
                                 ? List.of(SOURCE_COLUMN, DESTINATION_COLUMN)
-                                : List.of(
-                                        layout == AdjListType.ordered_by_source
-                                                ? DESTINATION_COLUMN
-                                                : SOURCE_COLUMN)));
+                                : List.of(bySource ? DESTINATION_COLUMN : SOURCE_COLUMN)));
         for (PropertySelection selection : selections) {
             chunks.add(
                     new ChunkReaders.Chunk(

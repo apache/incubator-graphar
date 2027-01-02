@@ -27,7 +27,9 @@
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <system_error>  // NOLINT(build/c++11)
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "arrow/api.h"
@@ -167,6 +169,41 @@ TEST_CASE_METHOD(GlobalFixture, "TestVertexPropertyWriter") {
             table2->GetColumnByName("gender")->ToString());
   }
 #endif
+  SECTION("TestIndexColumnOfEachChunk") {
+    const IdType chunk_size = vertex_info_parquet->GetChunkSize();
+    const IdType start_chunk_index = 3;
+    const IdType length = 2 * chunk_size + 1;
+    REQUIRE(length <= table->num_rows());
+    REQUIRE(
+        writer->WriteTable(table->Slice(0, length), start_chunk_index).ok());
+    auto pg = vertex_info_parquet->GetPropertyGroup("id");
+    REQUIRE(
+        writer->WriteTable(table->Slice(0, length), pg, start_chunk_index + 3)
+            .ok());
+
+    // both overloads number the rows on from the chunk they start at
+    for (IdType start : {start_chunk_index, start_chunk_index + 3}) {
+      for (IdType row = 0; row < length; row += chunk_size) {
+        const IdType chunk_index = start + row / chunk_size;
+        std::unique_ptr<parquet::arrow::FileReader> chunk_reader;
+        REQUIRE(graphar::util::OpenParquetArrowReader(
+                    "/tmp/vertex/person/id/chunk" + std::to_string(chunk_index),
+                    arrow::default_memory_pool(), &chunk_reader)
+                    .ok());
+        auto maybe_chunk = ReadParquetTable(chunk_reader.get());
+        REQUIRE(maybe_chunk.ok());
+        auto index =
+            (*maybe_chunk)->GetColumnByName(GeneralParams::kVertexIndexCol);
+        REQUIRE(index != nullptr);
+        REQUIRE(index->length() == std::min(chunk_size, length - row));
+        for (int64_t i = 0; i < index->length(); i++) {
+          auto value = std::static_pointer_cast<arrow::Int64Scalar>(
+              index->GetScalar(i).ValueOrDie());
+          REQUIRE(value->value == chunk_index * chunk_size + i);
+        }
+      }
+    }
+  }
   SECTION("TestVertexPropertyWriterWithOption") {
     // csv file
     // Construct the writer
@@ -689,13 +726,318 @@ TEST_CASE("TestSortPropertiesWithOneEndpointColumn") {
   REQUIRE(written->GetColumnByName("row")->Equals(expected));
 }
 
+namespace {
+
+struct TempDirGuard {
+  std::string path;
+  explicit TempDirGuard(std::string dir) : path(std::move(dir)) {
+    std::filesystem::remove_all(path);
+  }
+  ~TempDirGuard() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+};
+
+std::vector<parquet::Encoding::type> DataPageEncodings(
+    const parquet::ColumnChunkMetaData& col) {
+  std::vector<parquet::Encoding::type> encodings;
+  for (const auto& stat : col.encoding_stats()) {
+    if ((stat.page_type == parquet::PageType::DATA_PAGE ||
+         stat.page_type == parquet::PageType::DATA_PAGE_V2) &&
+        stat.count > 0) {
+      encodings.push_back(stat.encoding);
+    }
+  }
+  return encodings;
+}
+
+void RequireColumnEncoding(const std::string& path,
+                           const std::string& column_name,
+                           bool expected_has_dict,
+                           parquet::Encoding::type expected_encoding,
+                           parquet::Compression::type expected_compression =
+                               parquet::Compression::ZSTD) {
+  std::unique_ptr<parquet::arrow::FileReader> reader;
+  REQUIRE(
+      util::OpenParquetArrowReader(path, arrow::default_memory_pool(), &reader)
+          .ok());
+  const auto metadata = reader->parquet_reader()->metadata();
+  REQUIRE(metadata->num_row_groups() >= 1);
+  const auto* schema = metadata->schema();
+  int col_idx = -1;
+  for (int i = 0; i < schema->num_columns(); ++i) {
+    if (schema->Column(i)->name() == column_name) {
+      col_idx = i;
+      break;
+    }
+  }
+  REQUIRE(col_idx != -1);
+  const auto col_meta = metadata->RowGroup(0)->ColumnChunk(col_idx);
+  REQUIRE(col_meta->compression() == expected_compression);
+  REQUIRE(col_meta->has_dictionary_page() == expected_has_dict);
+  REQUIRE(DataPageEncodings(*col_meta) ==
+          std::vector<parquet::Encoding::type>{expected_encoding});
+}
+
+}  // namespace
+
+TEST_CASE("TestParquetDefaultColumnEncodings") {
+  const std::string base_prefix = "/tmp/test_parquet_default_encodings/";
+  TempDirGuard cleanup(base_prefix);
+
+  auto vertex_pg_mixed =
+      CreatePropertyGroup({Property("id", int64(), /*is_primary=*/true),
+                           Property("gender", string(), /*is_primary=*/false)},
+                          FileType::PARQUET);
+  auto vertex_pg_str_pk = CreatePropertyGroup(
+      {Property("code", string(), /*is_primary=*/true)}, FileType::PARQUET);
+  auto vertex_info =
+      CreateVertexInfo("person", 100, {vertex_pg_mixed, vertex_pg_str_pk}, {},
+                       "vertex/person/", InfoVersion::Parse("gar/v1").value());
+
+  arrow::Int64Builder id_builder;
+  arrow::StringBuilder gender_builder, code_builder;
+  for (int64_t i = 0; i < 16; ++i) {
+    REQUIRE(id_builder.Append(1000 + i * 7).ok());
+    REQUIRE(gender_builder.Append(i % 2 == 0 ? "female" : "male").ok());
+    REQUIRE(code_builder.Append("pk_" + std::to_string(i)).ok());
+  }
+  auto vertex_table = arrow::Table::Make(
+      arrow::schema({arrow::field("id", arrow::int64()),
+                     arrow::field("gender", arrow::utf8()),
+                     arrow::field("code", arrow::utf8())}),
+      {id_builder.Finish().ValueOrDie(), gender_builder.Finish().ValueOrDie(),
+       code_builder.Finish().ValueOrDie()});
+
+  auto edge_pg =
+      CreatePropertyGroup({Property("edge_id", int64(), /*is_primary=*/true),
+                           Property("tag", string(), /*is_primary=*/false)},
+                          FileType::PARQUET);
+  auto edge_info = CreateEdgeInfo(
+      "person", "knows", "person", 100, 16, 16, true,
+      {CreateAdjacentList(AdjListType::ordered_by_source, FileType::PARQUET)},
+      {edge_pg}, "edge/person_knows_person/",
+      InfoVersion::Parse("gar/v1").value());
+
+  arrow::Int64Builder src_builder, dst_builder, edge_id_builder;
+  arrow::StringBuilder tag_builder;
+  for (int64_t i = 0; i < 16; ++i) {
+    REQUIRE(src_builder.Append(i / 2).ok());
+    REQUIRE(dst_builder.Append(i % 2 == 0 ? i / 2 : i / 2 + 8).ok());
+    REQUIRE(edge_id_builder.Append(5000 + i).ok());
+    REQUIRE(tag_builder.Append(i % 2 == 0 ? "friend" : "colleague").ok());
+  }
+  auto edge_table = arrow::Table::Make(
+      arrow::schema({arrow::field(GeneralParams::kSrcIndexCol, arrow::int64()),
+                     arrow::field(GeneralParams::kDstIndexCol, arrow::int64()),
+                     arrow::field("edge_id", arrow::int64()),
+                     arrow::field("tag", arrow::utf8())}),
+      {src_builder.Finish().ValueOrDie(), dst_builder.Finish().ValueOrDie(),
+       edge_id_builder.Finish().ValueOrDie(),
+       tag_builder.Finish().ValueOrDie()});
+
+  SECTION("Vertex default encodings and round-trip read") {
+    const std::string prefix = base_prefix + "vertex_default/";
+    auto writer = VertexPropertyWriter::Make(vertex_info, prefix).value();
+    REQUIRE(writer->WriteTable(vertex_table, 0).ok());
+    REQUIRE(writer->WriteVerticesNum(vertex_table->num_rows()).ok());
+
+    const std::string mixed_path =
+        prefix + vertex_info->GetFilePath(vertex_pg_mixed, 0).value();
+    RequireColumnEncoding(mixed_path, GeneralParams::kVertexIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+    RequireColumnEncoding(mixed_path, "id", false, parquet::Encoding::PLAIN);
+    RequireColumnEncoding(mixed_path, "gender", true,
+                          parquet::Encoding::RLE_DICTIONARY);
+
+    const std::string str_pk_path =
+        prefix + vertex_info->GetFilePath(vertex_pg_str_pk, 0).value();
+    RequireColumnEncoding(str_pk_path, GeneralParams::kVertexIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+    RequireColumnEncoding(str_pk_path, "code", false, parquet::Encoding::PLAIN);
+
+    auto mixed_reader = VertexPropertyArrowChunkReader::Make(
+                            vertex_info, vertex_pg_mixed, prefix)
+                            .value();
+    auto read_mixed = mixed_reader->GetChunk().value();
+    REQUIRE(read_mixed->num_rows() == 16);
+    auto vidx = std::static_pointer_cast<arrow::Int64Array>(
+        read_mixed->GetColumnByName(GeneralParams::kVertexIndexCol)->chunk(0));
+    auto ids = std::static_pointer_cast<arrow::Int64Array>(
+        read_mixed->GetColumnByName("id")->chunk(0));
+    auto genders = std::static_pointer_cast<arrow::LargeStringArray>(
+        read_mixed->GetColumnByName("gender")->chunk(0));
+    for (int64_t i = 0; i < 16; ++i) {
+      REQUIRE(vidx->Value(i) == i);
+      REQUIRE(ids->Value(i) == 1000 + i * 7);
+      REQUIRE(genders->GetString(i) == (i % 2 == 0 ? "female" : "male"));
+    }
+
+    auto str_pk_reader = VertexPropertyArrowChunkReader::Make(
+                             vertex_info, vertex_pg_str_pk, prefix)
+                             .value();
+    auto read_str_pk = str_pk_reader->GetChunk().value();
+    auto codes = std::static_pointer_cast<arrow::LargeStringArray>(
+        read_str_pk->GetColumnByName("code")->chunk(0));
+    for (int64_t i = 0; i < 16; ++i) {
+      REQUIRE(codes->GetString(i) == "pk_" + std::to_string(i));
+    }
+  }
+
+  SECTION("Edge default encodings and round-trip read") {
+    const std::string prefix = base_prefix + "edge_default/";
+    auto writer =
+        EdgeChunkWriter::Make(edge_info, prefix, AdjListType::ordered_by_source)
+            .value();
+    REQUIRE(writer->WriteVerticesNum(16).ok());
+    REQUIRE(writer->SortAndWriteTable(edge_table, 0, 0).ok());
+    REQUIRE(writer->WriteEdgesNum(0, edge_table->num_rows()).ok());
+
+    const std::string offset_path =
+        prefix +
+        edge_info->GetAdjListOffsetFilePath(0, AdjListType::ordered_by_source)
+            .value();
+    RequireColumnEncoding(offset_path, GeneralParams::kOffsetCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+
+    const std::string adj_path =
+        prefix +
+        edge_info->GetAdjListFilePath(0, 0, AdjListType::ordered_by_source)
+            .value();
+    RequireColumnEncoding(adj_path, GeneralParams::kSrcIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+    RequireColumnEncoding(adj_path, GeneralParams::kDstIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+
+    const std::string prop_path =
+        prefix +
+        edge_info
+            ->GetPropertyFilePath(edge_pg, AdjListType::ordered_by_source, 0, 0)
+            .value();
+    RequireColumnEncoding(prop_path, "edge_id", false,
+                          parquet::Encoding::PLAIN);
+    RequireColumnEncoding(prop_path, "tag", true,
+                          parquet::Encoding::RLE_DICTIONARY);
+
+    auto offset_reader = AdjListOffsetArrowChunkReader::Make(
+                             edge_info, AdjListType::ordered_by_source, prefix)
+                             .value();
+    auto offsets = std::static_pointer_cast<arrow::Int64Array>(
+        offset_reader->GetChunk().value());
+    REQUIRE(offsets->length() == 17);
+    REQUIRE(offsets->Value(0) == 0);
+    REQUIRE(offsets->Value(8) == 16);
+    REQUIRE(offsets->Value(16) == 16);
+
+    auto adj_reader = AdjListArrowChunkReader::Make(
+                          edge_info, AdjListType::ordered_by_source, prefix)
+                          .value();
+    auto read_adj = adj_reader->GetChunk().value();
+    auto expected_adj = arrow::Table::Make(
+        arrow::schema(
+            {arrow::field(GeneralParams::kSrcIndexCol, arrow::int64(), false),
+             arrow::field(GeneralParams::kDstIndexCol, arrow::int64(), false)}),
+        {edge_table->GetColumnByName(GeneralParams::kSrcIndexCol),
+         edge_table->GetColumnByName(GeneralParams::kDstIndexCol)});
+    REQUIRE(read_adj->Equals(*expected_adj));
+
+    auto prop_reader =
+        AdjListPropertyArrowChunkReader::Make(
+            edge_info, edge_pg, AdjListType::ordered_by_source, prefix)
+            .value();
+    auto read_prop = prop_reader->GetChunk().value();
+    REQUIRE(read_prop->GetColumnByName("edge_id")->Equals(
+        edge_table->GetColumnByName("edge_id")));
+    auto read_tags = std::static_pointer_cast<arrow::LargeStringArray>(
+        read_prop->GetColumnByName("tag")->chunk(0));
+    REQUIRE(read_tags->length() == 16);
+    for (int64_t i = 0; i < 16; ++i) {
+      REQUIRE(read_tags->GetString(i) == (i % 2 == 0 ? "friend" : "colleague"));
+    }
+  }
+
+  SECTION("Explicit column_encoding overrides defaults") {
+    const std::string prefix = base_prefix + "column_encoding_override/";
+    auto opts =
+        WriterOptions::ParquetOptionBuilder()
+            .compression(arrow::Compression::LZ4)
+            .column_encoding(
+                {{GeneralParams::kVertexIndexCol, parquet::Encoding::PLAIN},
+                 {"id", parquet::Encoding::DELTA_BINARY_PACKED},
+                 {GeneralParams::kSrcIndexCol, parquet::Encoding::PLAIN}})
+            .build();
+
+    auto v_writer =
+        VertexPropertyWriter::Make(vertex_info, prefix, opts).value();
+    REQUIRE(v_writer->WriteTable(vertex_table, 0).ok());
+    const std::string mixed_path =
+        prefix + vertex_info->GetFilePath(vertex_pg_mixed, 0).value();
+    RequireColumnEncoding(mixed_path, GeneralParams::kVertexIndexCol, false,
+                          parquet::Encoding::PLAIN, parquet::Compression::LZ4);
+    RequireColumnEncoding(mixed_path, "id", false,
+                          parquet::Encoding::DELTA_BINARY_PACKED,
+                          parquet::Compression::LZ4);
+    RequireColumnEncoding(mixed_path, "gender", true,
+                          parquet::Encoding::RLE_DICTIONARY,
+                          parquet::Compression::LZ4);
+
+    auto e_writer = EdgeChunkWriter::Make(edge_info, prefix,
+                                          AdjListType::ordered_by_source, opts)
+                        .value();
+    REQUIRE(e_writer->SortAndWriteTable(edge_table, 0, 0).ok());
+    const std::string adj_path =
+        prefix +
+        edge_info->GetAdjListFilePath(0, 0, AdjListType::ordered_by_source)
+            .value();
+    RequireColumnEncoding(adj_path, GeneralParams::kSrcIndexCol, false,
+                          parquet::Encoding::PLAIN, parquet::Compression::LZ4);
+    RequireColumnEncoding(adj_path, GeneralParams::kDstIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED,
+                          parquet::Compression::LZ4);
+    const std::string offset_path =
+        prefix +
+        edge_info->GetAdjListOffsetFilePath(0, AdjListType::ordered_by_source)
+            .value();
+    RequireColumnEncoding(offset_path, GeneralParams::kOffsetCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED,
+                          parquet::Compression::LZ4);
+  }
+
+  SECTION("Explicit enable_dictionary overrides defaults") {
+    const std::string prefix_off = base_prefix + "dict_off/";
+    auto opts_off =
+        WriterOptions::ParquetOptionBuilder().enable_dictionary(false).build();
+    auto v_writer_off =
+        VertexPropertyWriter::Make(vertex_info, prefix_off, opts_off).value();
+    REQUIRE(v_writer_off->WriteTable(vertex_table, 0).ok());
+    const std::string mixed_off =
+        prefix_off + vertex_info->GetFilePath(vertex_pg_mixed, 0).value();
+    RequireColumnEncoding(mixed_off, GeneralParams::kVertexIndexCol, false,
+                          parquet::Encoding::DELTA_BINARY_PACKED);
+    RequireColumnEncoding(mixed_off, "id", false, parquet::Encoding::PLAIN);
+    RequireColumnEncoding(mixed_off, "gender", false, parquet::Encoding::PLAIN);
+
+    const std::string prefix_on = base_prefix + "dict_on/";
+    auto opts_on =
+        WriterOptions::ParquetOptionBuilder().enable_dictionary(true).build();
+    auto v_writer_on =
+        VertexPropertyWriter::Make(vertex_info, prefix_on, opts_on).value();
+    REQUIRE(v_writer_on->WriteTable(vertex_table, 0).ok());
+    const std::string mixed_on =
+        prefix_on + vertex_info->GetFilePath(vertex_pg_mixed, 0).value();
+    RequireColumnEncoding(mixed_on, GeneralParams::kVertexIndexCol, true,
+                          parquet::Encoding::RLE_DICTIONARY);
+    RequireColumnEncoding(mixed_on, "id", true,
+                          parquet::Encoding::RLE_DICTIONARY);
+    RequireColumnEncoding(mixed_on, "gender", true,
+                          parquet::Encoding::RLE_DICTIONARY);
+  }
+}
+
 TEST_CASE("TestEdgeIndexColumnsAreRequired") {
   const std::string prefix = "/tmp/edge_required_columns/";
-  std::filesystem::remove_all(prefix);
-  struct Cleanup {
-    std::string dir;
-    ~Cleanup() { std::filesystem::remove_all(dir); }
-  } cleanup{prefix};
+  TempDirGuard cleanup(prefix);
 
   auto property_group =
       CreatePropertyGroup({Property("note", string())}, FileType::PARQUET);

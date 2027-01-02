@@ -109,6 +109,29 @@ try (VertexCursor cursor = persons.scan(0, 3, List.of("firstName"))) {
 
 A one-vertex read requests a one-row range of the vertex's chunk. A range scan requests only the chunks the range touches. Only the property groups of the selected properties are read.
 
+Vertex types can also carry labels. Select them next to the properties, or read them for one vertex. `ldbc_sample` has no labels, so this example opens another graph of the testing data:
+
+```java
+GraphReader ldbc =
+        GraphReader.open(
+                Path.of("testing/ldbc/parquet/ldbc.graph.yml").toUri(),
+                new LocalFileSystemStringGraphInfoLoader(),
+                storage,
+                new ParquetPhysicalReader(storage));
+VertexReader organisations = ldbc.vertex("organisation");
+List<String> labels = organisations.vertexInfo().getLabels();
+
+try (VertexCursor cursor = organisations.scan(0, 3, List.of("name"), labels)) {
+    while (cursor.next()) {
+        System.out.println(cursor.vertex().property("name") + " " + cursor.vertex().labels());
+    }
+}
+
+Set<String> carried = organisations.labels(0);
+```
+
+`labels()` returns only the labels that the vertex carries. Label chunks are always Parquet files, so a reader for Parquet is needed even if the properties are stored in another format.
+
 The reader addresses a vertex by its internal ID, which is its position in the vertex type. To find that ID by a key, build an index over the primary key, or over another unique `int32`, `int64` or `string` property:
 
 ```java
@@ -146,6 +169,22 @@ The read paths request only what they need:
 - `neighbors` reads the two offsets that bound the vertex, then only that row range of the adjacency chunks.
 - `degree`, `degrees` and `degreeStats` read offset chunks only.
 - `scanEdges` streams the chunks one at a time.
+
+An unordered adjacency list has no offsets, so it can be scanned but not searched by vertex. Scan the whole list, or one partition per worker:
+
+```java
+UnorderedEdgeReader knows =
+        graph.unorderedEdges("person", "knows", "person", AdjListType.unordered_by_source);
+
+long partitions = knows.partitionCount();
+for (long partition = 0; partition < partitions; partition++) {
+    try (EdgeCursor cursor = knows.scanPartition(partition, List.of("creationDate"))) {
+        while (cursor.next()) {
+            GraphEdge edge = cursor.edge();
+        }
+    }
+}
+```
 
 ## Write edges
 

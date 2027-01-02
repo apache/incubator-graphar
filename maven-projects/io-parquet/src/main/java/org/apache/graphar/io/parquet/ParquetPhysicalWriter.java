@@ -39,6 +39,7 @@ import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileWriter;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
@@ -46,7 +47,10 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.apache.parquet.schema.Types;
 
-/** A storage-backed writer for flat, primitive Parquet batches. */
+/**
+ * A storage-backed writer for flat, primitive Parquet batches. Every column is compressed with
+ * ZSTD, which is also the default of the C++ writer.
+ */
 public final class ParquetPhysicalWriter implements PhysicalWriter {
     private static final int INDEXED_PAGE_ROW_COUNT = 1024;
 
@@ -86,6 +90,7 @@ public final class ParquetPhysicalWriter implements PhysicalWriter {
                         .withType(parquetSchema)
                         .withWriteMode(mode)
                         .withPageRowCountLimit(INDEXED_PAGE_ROW_COUNT)
+                        .withCompressionCodec(CompressionCodecName.ZSTD)
                         .build()) {
             SimpleGroupFactory groups = new SimpleGroupFactory(parquetSchema);
             while (batches.next()) {

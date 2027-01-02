@@ -19,26 +19,37 @@
 
 package org.apache.graphar.reader;
 
+import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
-/** One GraphAr vertex identified by its internal index, with the selected property values. */
+/**
+ * One GraphAr vertex identified by its internal index, with the selected property values and
+ * labels.
+ */
 public final class GraphVertex {
     private final long id;
     private final Map<String, Object> properties;
+    private final Set<String> labels;
 
     GraphVertex(long id, Map<String, Object> properties) {
+        this(id, properties, Set.of());
+    }
+
+    /** Keeps {@code properties} as it is, so the caller must pass an unmodifiable map. */
+    GraphVertex(long id, Map<String, Object> properties, Collection<String> labels) {
         if (id < 0) {
             throw new IllegalArgumentException("GraphAr vertex IDs must be non-negative.");
         }
         this.id = id;
-        this.properties =
-                Collections.unmodifiableMap(
-                        new LinkedHashMap<>(
-                                Objects.requireNonNull(
-                                        properties, "Vertex properties cannot be null.")));
+        this.properties = Objects.requireNonNull(properties, "Vertex properties cannot be null.");
+        this.labels =
+                labels.isEmpty()
+                        ? Set.of()
+                        : Collections.unmodifiableSet(new LinkedHashSet<>(labels));
     }
 
     /**
@@ -69,6 +80,16 @@ public final class GraphVertex {
         return properties.get(name);
     }
 
+    /**
+     * Returns the selected labels that this vertex carries, in declaration order. A label that was
+     * not selected is never returned, whether or not the vertex carries it.
+     *
+     * @return the label names
+     */
+    public Set<String> labels() {
+        return labels;
+    }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {
@@ -78,16 +99,21 @@ public final class GraphVertex {
             return false;
         }
         GraphVertex that = (GraphVertex) other;
-        return id == that.id && properties.equals(that.properties);
+        return id == that.id && properties.equals(that.properties) && labels.equals(that.labels);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, properties);
+        return Objects.hash(id, properties, labels);
     }
 
     @Override
     public String toString() {
-        return "GraphVertex{id=" + id + ", properties=" + properties + '}';
+        return "GraphVertex{id="
+                + id
+                + ", properties="
+                + properties
+                + (labels.isEmpty() ? "" : ", labels=" + labels)
+                + '}';
     }
 }

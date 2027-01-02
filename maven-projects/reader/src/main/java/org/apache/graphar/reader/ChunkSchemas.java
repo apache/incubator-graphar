@@ -55,6 +55,15 @@ final class ChunkSchemas {
         return properties(fields, group);
     }
 
+    /** Returns the columns of a label chunk, which has no vertex index column. */
+    static Schema labels(List<String> labels) {
+        List<Field> fields = new ArrayList<>();
+        for (String label : labels) {
+            fields.add(new Field(label, ColumnType.of(ColumnType.Kind.BOOLEAN), true));
+        }
+        return new Schema(fields);
+    }
+
     private static Schema properties(List<Field> fields, PropertyGroup group) {
         for (Property property : group) {
             DataType dataType = property.getDataType();

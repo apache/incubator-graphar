@@ -144,6 +144,19 @@ Take the "person knows person" edges to illustrate. Suppose the vertex chunk siz
 
 > **Tip:** When the edge type is **ordered_by_source**, the sorted adjList table together with the offset table can be used as CSR, supporting the fast access of the outgoing edges for a given vertex. Similarly, a CSC view can be constructed by sorting the edges by destination and recording corresponding offsets, supporting the fast access of the incoming edges for a given vertex.
 
+#### Order of edges
+
+In an ordered adjacency list, all edges of a vertex must be stored next to each other, because the offset table refers to them as one range of rows. The order of the edges inside that range is a separate question. A writer should sort by both endpoints:
+
+- **ordered_by_source** by the source, then by the destination;
+- **ordered_by_dest** by the destination, then by the source.
+
+Edges with the same source and the same destination should keep their input order. In this way, writing the same edges again gives the same order of rows.
+
+A reader must not rely on the order of the second endpoint. Existing datasets may be sorted by the first endpoint only, and the metadata does not record which order was used.
+
+For example, a vertex `1` with edges to `7`, `3` and `5` has the rows `(1, 3)`, `(1, 5)`, `(1, 7)` in an **ordered_by_source** adjacency list.
+
 #### Offset chunks
 
 Each vertex chunk of an **ordered_by_source** or **ordered_by_dest** adjacency list has exactly one offset chunk. For a vertex chunk that contains `n` vertices, the writer must follow these rules:

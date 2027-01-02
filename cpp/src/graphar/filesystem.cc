@@ -164,6 +164,11 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const util::FilterOptions& options) const noexcept {
   GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
+  if (format == nullptr) {
+    return Status::Invalid("Cannot read ", path, ": file type ",
+                           FileTypeToString(file_type),
+                           " is not supported by this build of GraphAr.");
+  }
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
       auto factory, arrow::dataset::FileSystemDatasetFactory::Make(
                         arrow_fs_, {path}, format,
@@ -274,6 +279,13 @@ Status FileSystem::WriteTableToFile(
     const std::shared_ptr<arrow::Table>& table, FileType file_type,
     const std::string& path,
     const std::shared_ptr<WriterOptions>& options) const noexcept {
+  return WriteTableToFile(table, file_type, path, options, {});
+}
+
+Status FileSystem::WriteTableToFile(
+    const std::shared_ptr<arrow::Table>& table, FileType file_type,
+    const std::string& path, const std::shared_ptr<WriterOptions>& options,
+    const std::vector<std::string>& no_dictionary_columns) const noexcept {
   // try to create the directory, oss filesystem may not support this, ignore
   ARROW_UNUSED(arrow_fs_->CreateDir(path.substr(0, path.find_last_of("/"))));
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto output_stream,
@@ -293,7 +305,7 @@ Status FileSystem::WriteTableToFile(
     auto row_group_size = options->getParquetMaxRowGroupLength();
     RETURN_NOT_ARROW_OK(parquet::arrow::WriteTable(
         *table, arrow::default_memory_pool(), output_stream, row_group_size,
-        options->getParquetWriterProperties(),
+        options->getParquetWriterProperties(no_dictionary_columns),
         options->getArrowWriterProperties()));
     break;
   }

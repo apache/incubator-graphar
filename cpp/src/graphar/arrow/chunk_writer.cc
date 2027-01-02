@@ -225,7 +225,8 @@ Status VertexPropertyWriter::WriteChunk(
   }
 
   std::vector<int> indices({indice});
-  for (auto& property : property_group->GetProperties()) {
+  std::vector<std::string> no_dictionary_columns;
+  for (const auto& property : property_group->GetProperties()) {
     int indice = schema->GetFieldIndex(property.name);
     if (indice == -1) {
       return Status::Invalid("Column named ", property.name,
@@ -234,13 +235,17 @@ Status VertexPropertyWriter::WriteChunk(
                              " does not exist in the input table.");
     }
     indices.push_back(indice);
+    if (property.is_primary) {
+      no_dictionary_columns.push_back(property.name);
+    }
   }
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(auto in_table,
                                        input_table->SelectColumns(indices));
   GAR_ASSIGN_OR_RAISE(auto suffix,
                       vertex_info_->GetFilePath(property_group, chunk_index));
   std::string path = prefix_ + suffix;
-  return fs_->WriteTableToFile(in_table, file_type, path, options_);
+  return fs_->WriteTableToFile(in_table, file_type, path, options_,
+                               no_dictionary_columns);
 }
 
 Status VertexPropertyWriter::WriteChunk(
@@ -277,19 +282,17 @@ Status VertexPropertyWriter::WriteTable(
     IdType start_chunk_index, ValidateLevel validate_level) const {
   auto schema = input_table->schema();
   int indice = schema->GetFieldIndex(GeneralParams::kVertexIndexCol);
-  auto table_with_index = input_table;
-  if (indice == -1) {
-    // add index column
-    GAR_ASSIGN_OR_RAISE(table_with_index,
-                        AddIndexColumn(input_table, start_chunk_index,
-                                       vertex_info_->GetChunkSize()));
-  }
   IdType chunk_size = vertex_info_->GetChunkSize();
-  int64_t length = table_with_index->num_rows();
+  int64_t length = input_table->num_rows();
   IdType chunk_index = start_chunk_index;
   for (int64_t offset = 0; offset < length;
        offset += chunk_size, chunk_index++) {
-    auto in_chunk = table_with_index->Slice(offset, chunk_size);
+    auto in_chunk = input_table->Slice(offset, chunk_size);
+    if (indice == -1) {
+      // add index column
+      GAR_ASSIGN_OR_RAISE(in_chunk,
+                          AddIndexColumn(in_chunk, chunk_index, chunk_size));
+    }
     GAR_RETURN_NOT_OK(
         WriteChunk(in_chunk, property_group, chunk_index, validate_level));
   }
@@ -300,12 +303,19 @@ Status VertexPropertyWriter::WriteTable(
     const std::shared_ptr<arrow::Table>& input_table, IdType start_chunk_index,
     ValidateLevel validate_level) const {
   auto property_groups = vertex_info_->GetPropertyGroups();
-  GAR_ASSIGN_OR_RAISE(auto table_with_index,
-                      AddIndexColumn(input_table, start_chunk_index,
-                                     vertex_info_->GetChunkSize()));
-  for (auto& property_group : property_groups) {
-    GAR_RETURN_NOT_OK(WriteTable(table_with_index, property_group,
-                                 start_chunk_index, validate_level));
+  IdType chunk_size = vertex_info_->GetChunkSize();
+  int64_t length = input_table->num_rows();
+  IdType chunk_index = start_chunk_index;
+  for (int64_t offset = 0; offset < length;
+       offset += chunk_size, chunk_index++) {
+    // the property groups share the index column of the chunk
+    GAR_ASSIGN_OR_RAISE(auto in_chunk,
+                        AddIndexColumn(input_table->Slice(offset, chunk_size),
+                                       chunk_index, chunk_size));
+    for (auto& property_group : property_groups) {
+      GAR_RETURN_NOT_OK(
+          WriteChunk(in_chunk, property_group, chunk_index, validate_level));
+    }
   }
   auto labels = vertex_info_->GetLabels();
   if (!labels.empty()) {
@@ -441,10 +451,10 @@ Result<std::shared_ptr<arrow::Table>> VertexPropertyWriter::AddIndexColumn(
     const std::shared_ptr<arrow::Table>& table, IdType chunk_index,
     IdType chunk_size) const {
   arrow::Int64Builder array_builder;
-  RETURN_NOT_ARROW_OK(array_builder.Reserve(chunk_size));
   int64_t length = table->num_rows();
+  RETURN_NOT_ARROW_OK(array_builder.Reserve(length));
   for (IdType i = 0; i < length; i++) {
-    RETURN_NOT_ARROW_OK(array_builder.Append(chunk_index * chunk_size + i));
+    array_builder.UnsafeAppend(chunk_index * chunk_size + i);
   }
   std::shared_ptr<arrow::Array> array;
   RETURN_NOT_ARROW_OK(array_builder.Finish(&array));
@@ -789,8 +799,9 @@ Status EdgeChunkWriter::WritePropertyChunk(
 
   std::vector<int> indices;
   indices.clear();
+  std::vector<std::string> no_dictionary_columns;
   auto schema = input_table->schema();
-  for (auto& property : property_group->GetProperties()) {
+  for (const auto& property : property_group->GetProperties()) {
     int indice = schema->GetFieldIndex(property.name);
     if (indice == -1) {
       return Status::Invalid("Column named ", property.name,
@@ -799,13 +810,17 @@ Status EdgeChunkWriter::WritePropertyChunk(
                              " does not exist in the input table.");
     }
     indices.push_back(indice);
+    if (property.is_primary) {
+      no_dictionary_columns.push_back(property.name);
+    }
   }
   auto in_table = input_table->SelectColumns(indices).ValueOrDie();
   GAR_ASSIGN_OR_RAISE(auto suffix, edge_info_->GetPropertyFilePath(
                                        property_group, adj_list_type_,
                                        vertex_chunk_index, chunk_index));
   std::string path = prefix_ + suffix;
-  return fs_->WriteTableToFile(in_table, file_type, path, options_);
+  return fs_->WriteTableToFile(in_table, file_type, path, options_,
+                               no_dictionary_columns);
 }
 
 Status EdgeChunkWriter::WritePropertyChunk(
