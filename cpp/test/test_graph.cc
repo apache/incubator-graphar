@@ -549,6 +549,32 @@ TEST_CASE_METHOD(GlobalFixture, "Graph") {
     REQUIRE(universities->size() == first_ids.size());
     REQUIRE(std::is_sorted(first_ids.begin(), first_ids.end()));
 
+    // find() on a filtered collection must locate the vertex by id value.
+    REQUIRE(universities->find(first_ids[0]).id() == first_ids[0]);
+    REQUIRE(universities->find(first_ids.back()).id() == first_ids.back());
+
+    // IDs that are not in the filtered sequence must return end().
+    REQUIRE(universities->find(0) == universities->end());
+    REQUIRE(universities->find(first_ids.front() - 1) == universities->end());
+    REQUIRE(universities->find(first_ids.back() + 1) == universities->end());
+    for (size_t i = 0; i + 1 < first_ids.size(); ++i) {
+      if (first_ids[i] + 1 < first_ids[i + 1]) {
+        REQUIRE(universities->find(first_ids[i] + 1) == universities->end());
+        break;
+      }
+    }
+
+    // A matching iterator must advance within the filtered sequence.
+    auto last_it = universities->find(first_ids.back());
+    REQUIRE(last_it != universities->end());
+    ++last_it;
+    REQUIRE(last_it == universities->end());
+    auto first_it = universities->find(first_ids[0]);
+    REQUIRE(first_it != universities->end());
+    ++first_it;
+    REQUIRE(first_it != universities->end());
+    REQUIRE(first_it.id() == first_ids[1]);
+
     // Filter the filtered collection again with the same label: the result
     // holds the same vertices and keeps the ascending order of the ids.
     auto maybe_again =
