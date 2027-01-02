@@ -26,6 +26,9 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - 'pyspark/**'
       - '.github/workflows/pyspark.yml'
   pull_request:
@@ -34,6 +37,9 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - 'pyspark/**'
       - '.github/workflows/pyspark.yml'
 
@@ -77,6 +83,14 @@ jobs:
       run: |
         make install_docs
         make docs
+
+    - name: Install GraphAr Java SDK from this branch
+      # The Spark library depends on graphar-info/graphar-core of the same
+      # version; install them from the source tree instead of the snapshot repo.
+      working-directory: maven-projects
+      run: |
+        export JAVA_HOME=${JAVA_HOME_11_X64}
+        mvn --no-transfer-progress -pl info,core -am install -DskipTests -Dspotless.check.skip=true
 
     - name: Install Spark Scala && PySpark
       working-directory: pyspark

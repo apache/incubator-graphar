@@ -20,11 +20,12 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
-JARS_PATH = Path(__file__).parent.parent.parent.joinpath("maven-projects/spark").joinpath("graphar").joinpath("target")
+JARS_PATH = Path(__file__).parent.parent.parent.joinpath("maven-projects/spark/runtime/target")
 GRAPHAR_SHADED_JAR_PATH = None
 
-for jar_file in JARS_PATH.glob("*.jar"):
-    if "shaded" in jar_file.name:
+# the runtime jar bundles the library and its dependencies
+for jar_file in JARS_PATH.glob("graphar-spark-runtime-*.jar"):
+    if not jar_file.name.startswith("original-") and not jar_file.name.endswith(("-sources.jar", "-javadoc.jar")):
         GRAPHAR_SHADED_JAR_PATH = jar_file.absolute()
 
 if GRAPHAR_SHADED_JAR_PATH is None:

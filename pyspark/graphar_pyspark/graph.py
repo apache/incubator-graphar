@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Bidnings to org.apache.graphar.graph."""
+"""Bidnings to org.apache.graphar.spark.graph."""
 
 from __future__ import annotations
 
@@ -161,7 +161,9 @@ class GraphWriter:
         :param df: data frame of edge relation.
         """
         relation_jvm = GraphArSession.jvm.scala.Tuple3(
-            relation[0], relation[1], relation[2],
+            relation[0],
+            relation[1],
+            relation[2],
         )
         self._jvm_graph_writer_obj.PutEdgeData(relation_jvm, df._jdf)
 
@@ -188,7 +190,7 @@ class GraphWriter:
     ) -> None:
         """Write graph data in GraphAr format.
 
-        Note: for default parameters check org.apache.graphar.GeneralParams;
+        Note: for default parameters check org.apache.graphar.spark.GeneralParams;
         For this method None for any of arguments means that the default value will be used.
 
         :param path: the directory to write.
@@ -199,18 +201,12 @@ class GraphWriter:
         :param version: version of GraphAr format, default is v1.
         """
         if vertex_chunk_size is None:
-            vertex_chunk_size = (
-                GraphArSession.graphar.GeneralParams.defaultVertexChunkSize
-            )
+            vertex_chunk_size = GraphArSession.graphar.GeneralParams.defaultVertexChunkSize
 
         if edge_chunk_size is None:
             edge_chunk_size = GraphArSession.graphar.GeneralParams.defaultEdgeChunkSize
 
-        file_type = (
-            GraphArSession.graphar.GeneralParams.defaultFileType
-            if file_type is None
-            else file_type.value
-        )
+        file_type = GraphArSession.graphar.GeneralParams.defaultFileType if file_type is None else file_type.value
 
         if version is None:
             version = GraphArSession.graphar.GeneralParams.defaultVersion

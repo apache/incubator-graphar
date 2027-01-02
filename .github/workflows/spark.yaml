@@ -26,6 +26,9 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - '.github/workflows/spark.yaml'
   pull_request:
     branches:
@@ -33,6 +36,9 @@ on:
     paths:
       - 'testing'
       - 'maven-projects/spark/**'
+      - 'maven-projects/pom.xml'
+      - 'maven-projects/info/**'
+      - 'maven-projects/core/**'
       - '.github/workflows/spark.yaml'
 
 concurrency:
@@ -48,52 +54,72 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The Spark release lines maintained upstream, each at its latest patch
+        # release: https://spark.apache.org/versioning-policy.html
         include:
-          # spark 3.2 and 3.3 are no longer supported
-          - mvn-profile: "datasources-34"
-            spark: "spark-3.4.3"
-            spark-hadoop: "spark-3.4.3-bin-hadoop3"
-          - mvn-profile: "datasources-35"
-            spark: "spark-3.5.1"
-            spark-hadoop: "spark-3.5.1-bin-hadoop3"
-
+          - mvn-profile: "spark-3.5"
+            spark: "spark-3.5.10"
+            spark-hadoop: "spark-3.5.10-bin-hadoop3"
+            # the Neo4j and Nebula connectors are only published for Spark 3
+            examples: true
+          - mvn-profile: "spark-4.1"
+            spark: "spark-4.1.4"
+            spark-hadoop: "spark-4.1.4-bin-hadoop3"
+            examples: false
+          - mvn-profile: "spark-4.2"
+            spark: "spark-4.2.1"
+            spark-hadoop: "spark-4.2.1-bin-hadoop3"
+            examples: false
+          - mvn-profile: "spark-4.3"
+            spark: "spark-4.3.0"
+            spark-hadoop: "spark-4.3.0-bin-hadoop3"
+            examples: false
     steps:
     - uses: actions/checkout@v7
       with:
           submodules: true
 
-    - name: Set up Java 11
+    - name: Set up Java 17
       uses: actions/setup-java@v6
       with:
         distribution: temurin
-        java-version: '11'
+        java-version: '17'
 
     - name: Code Format Check
       working-directory: maven-projects/spark
       run: |
+        # google-java-format 1.13 does not run on JDK 17
         export JAVA_HOME=${JAVA_HOME_11_X64}
         mvn --no-transfer-progress spotless:check
+
+    - name: Install GraphAr Java SDK from this branch
+      # The Spark library depends on graphar-info/graphar-core of the same
+      # version; install them from the source tree instead of the snapshot repo.
+      working-directory: maven-projects
+      run: |
+        export JAVA_HOME=${JAVA_HOME_17_X64}
+        mvn --no-transfer-progress -pl info,core -am install -DskipTests -Dspotless.check.skip=true
 
     - name: Build GraphAr Spark
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         echo "Build ${{ matrix.mvn-profile }}"
         mvn --no-transfer-progress clean package -DskipTests -Dspotless.check.skip=true -P ${{ matrix.mvn-profile }}
     
     - name: Build Spark Docs
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         echo "Build ${{ matrix.mvn-profile }}"
         # FIXME: the install is not necessary, but it is a workaround for the issue
-        mvn install --no-transfer-progress --no-transfer-progress -DskipTests -Dspotless.check.skip=true
-        mvn --no-transfer-progress scala:doc
+        mvn install --no-transfer-progress -DskipTests -Dspotless.check.skip=true -P ${{ matrix.mvn-profile }}
+        mvn --no-transfer-progress compile scala:doc -P ${{ matrix.mvn-profile }}
 
     - name: Run test
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         export SPARK_TESTING=1
         export JDK_JAVA_OPTIONS="--add-opens=java.base/sun.nio.ch=ALL-UNNAMED  \
         --add-opens=java.base/java.lang=ALL-UNNAMED                           \
@@ -106,7 +132,7 @@ jobs:
     - name: Generate JaCoCo Coverage Report
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         mvn jacoco:report --no-transfer-progress -P ${{ matrix.mvn-profile }}
         
     - name: Upload coverage to Codecov
@@ -118,9 +144,10 @@ jobs:
         fail_ci_if_error: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     - name: Run Neo4j2GraphAr example
+      if: ${{ matrix.examples }}
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         scripts/get-spark-to-home.sh ${{ matrix.spark }} ${{ matrix.spark-hadoop }}
         export SPARK_HOME="${HOME}/${{ matrix.spark-hadoop }}"
         export PATH="${SPARK_HOME}/bin":"${PATH}"
@@ -128,9 +155,11 @@ jobs:
         scripts/get-neo4j-to-home.sh
         export NEO4J_HOME="${HOME}/neo4j-community-4.4.23"
         export PATH="${NEO4J_HOME}/bin":"${PATH}"
-        neo4j-admin set-initial-password neo4j
+        # Neo4j 4.4 runs only on Java 11 (it fails on 17 with "Cannot to link
+        # java.nio.DirectByteBuffer"); Spark and GraphAr keep Java 17.
+        JAVA_HOME=${JAVA_HOME_11_X64} neo4j-admin set-initial-password neo4j
 
-        scripts/deploy-neo4j-movie-data.sh
+        JAVA_HOME=${JAVA_HOME_11_X64} scripts/deploy-neo4j-movie-data.sh
 
         scripts/build.sh ${{ matrix.mvn-profile }}
 
@@ -139,7 +168,7 @@ jobs:
         scripts/run-neo4j2graphar.sh
 
         # clean the movie data and import from GraphAr
-        echo "match (a) -[r] -> () delete a, r;match (a) delete a;" | cypher-shell -u ${NEO4J_USR} -p ${NEO4J_PWD} -d neo4j --format plain
+        echo "match (a) -[r] -> () delete a, r;match (a) delete a;" | JAVA_HOME=${JAVA_HOME_11_X64} cypher-shell -u ${NEO4J_USR} -p ${NEO4J_PWD} -d neo4j --format plain
         scripts/run-graphar2neo4j.sh
 
     # Apache Spark version 3.4.3 is not supported by the current NebulaGraph Spark Connector.
@@ -148,7 +177,7 @@ jobs:
       if: ${{ matrix.spark < 'spark-3.4.3' }}
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         scripts/get-nebula-to-home.sh
         export SPARK_HOME="${HOME}/${{ matrix.spark-hadoop }}"
         export PATH="${SPARK_HOME}/bin":"${PATH}"
@@ -172,9 +201,10 @@ jobs:
         scripts/run-graphar2nebula.sh
 
     - name: Run Neo4j importer
+      if: ${{ matrix.examples }}
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         export SPARK_HOME="${HOME}/${{ matrix.spark-hadoop }}"
         export PATH="${SPARK_HOME}/bin":"${PATH}"
 
@@ -185,9 +215,10 @@ jobs:
         ./neo4j.sh neo4j.json
 
     - name: Run LdbcSample2GraphAr example
+      if: ${{ matrix.examples }}
       working-directory: maven-projects/spark
       run: |
-        export JAVA_HOME=${JAVA_HOME_11_X64}
+        export JAVA_HOME=${JAVA_HOME_17_X64}
         export SPARK_HOME="${HOME}/${{ matrix.spark-hadoop }}"
         export PATH="${SPARK_HOME}/bin":"${PATH}"
 

@@ -21,7 +21,7 @@
 set -eu
 
 cur_dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
-jar_file="${cur_dir}/../graphar/target/graphar-commons-0.13.0-SNAPSHOT-shaded.jar"
+jar_file="${cur_dir}/../examples/target/graphar-spark-examples-0.13.0-SNAPSHOT-shaded.jar"
 person_input_file="${GAR_TEST_DATA}/ldbc_sample/person_0_0.csv"
 person_knows_person_input_file="${GAR_TEST_DATA}/ldbc_sample/person_knows_person_0_0.csv"
 output_dir="/tmp/graphar/ldbc_sample"
@@ -29,5 +29,5 @@ output_dir="/tmp/graphar/ldbc_sample"
 vertex_chunk_size=100
 edge_chunk_size=1024
 file_type="csv"
-spark-submit --class org.apache.graphar.example.LdbcSample2GraphAr ${jar_file} \
+spark-submit --class org.apache.graphar.spark.example.LdbcSample2GraphAr ${jar_file} \
     ${person_input_file} ${person_knows_person_input_file} ${output_dir} ${vertex_chunk_size} ${edge_chunk_size} ${file_type}

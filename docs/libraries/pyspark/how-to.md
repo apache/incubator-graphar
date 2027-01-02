@@ -8,7 +8,7 @@ sidebar_position: 1
 ## GraphAr PySpark
 
 ``graphar_pyspark`` is implemented as bindings to GraphAr spark scala
-library. You should have ``graphar-x.x.x-SNAPSHOT-shaded.jar`` in your
+library. You should have ``graphar-spark-runtime-<line>_<scala>-x.x.x-SNAPSHOT.jar`` in your
 Apache Spark JVM classpath. Otherwise you will get an exception. To
 add it specify ``config("spark.jars", "path-to-graphar-jar")`` when
 you create a SparkSession:
@@ -21,7 +21,7 @@ spark = (
     .builder
     .master("local[1]")
     .appName("graphar-local-tests")
-    .config("spark.jars", "maven-projects/spark/graphar/target/graphar-0.13.0-SNAPSHOT-shaded.jar")
+    .config("spark.jars", "maven-projects/spark/runtime/target/graphar-spark-runtime-3.5_2.12-0.13.0-SNAPSHOT.jar")
     .config("spark.log.level", "INFO")
     .getOrCreate()
 )

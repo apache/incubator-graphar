@@ -23,6 +23,7 @@ from graphar_pyspark.errors import GraphArIsNotInitializedError
 
 __version__ = "0.13.0.dev"
 
+
 class _GraphArSession:
     """Singleton GraphAr helper object, that contains SparkSession and JVM.
 
@@ -41,7 +42,7 @@ class _GraphArSession:
         self.ss = spark_session  # Python SparkSession
         self.sc = spark_session.sparkContext  # Python SparkContext
         self.jvm = spark_session._jvm  # JVM
-        self.graphar = spark_session._jvm.org.apache.graphar  # Alias to scala graphar
+        self.graphar = spark_session._jvm.org.apache.graphar.spark  # Alias to scala graphar
         self.jsc = spark_session._jsc  # Java SparkContext
         self.jss = spark_session._jsparkSession  # Java SparkSession
 
