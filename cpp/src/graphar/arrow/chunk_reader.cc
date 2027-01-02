@@ -307,7 +307,7 @@ VertexPropertyArrowChunkReader::GetChunkV1() {
       GAR_ASSIGN_OR_RAISE(
           chunk_table_,
           fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                               filter_options_));
+                               filter_options_, schema_));
     } else {
       util::FilterOptions temp_filter_options;
       temp_filter_options.filter = filter_options_.filter;
@@ -327,7 +327,7 @@ VertexPropertyArrowChunkReader::GetChunkV1() {
       GAR_ASSIGN_OR_RAISE(
           chunk_table_,
           fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                               temp_filter_options));
+                               temp_filter_options, schema_));
     }
     // TODO(acezen): filter pushdown doesn't support cast schema now
     if (schema_ != nullptr && filter_options_.filter == nullptr) {
@@ -955,7 +955,7 @@ AdjListPropertyArrowChunkReader::GetChunk() {
     std::string path = prefix_ + chunk_file_path;
     GAR_ASSIGN_OR_RAISE(
         chunk_table_, fs_->ReadFileToTable(path, property_group_->GetFileType(),
-                                           filter_options_));
+                                           filter_options_, schema_));
     // TODO(acezen): filter pushdown doesn't support cast schema now
     if (schema_ != nullptr && filter_options_.filter == nullptr) {
       GAR_RETURN_NOT_OK(

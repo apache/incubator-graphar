@@ -34,6 +34,7 @@
 // forward declarations
 namespace arrow {
 class Buffer;
+class Schema;
 class Table;
 }  // namespace arrow
 
@@ -73,12 +74,16 @@ class FileSystem {
    * @param path The path of the file to read.
    * @param file_type The type of the file to read.
    * @param options Row filter and columns to be selected
+   * @param schema The expected types of the columns. The columns of a CSV file
+   * that are in the schema are read with these types instead of types guessed
+   * from the data, except nested and timestamp columns.
    * @return A Result containing a std::shared_ptr to an arrow::Table if
    * successful, or an error Status if unsuccessful.
    */
   Result<std::shared_ptr<arrow::Table>> ReadFileToTable(
       const std::string& path, FileType file_type,
-      const util::FilterOptions& options = {}) const noexcept;
+      const util::FilterOptions& options = {},
+      const std::shared_ptr<arrow::Schema>& schema = nullptr) const noexcept;
 
   /**
    * @brief Read the selected columns of a Parquet file as an arrow::Table.
@@ -158,7 +163,8 @@ class FileSystem {
 
  private:
   std::shared_ptr<arrow::dataset::FileFormat> GetFileFormat(
-      const FileType file_type) const;
+      const FileType file_type,
+      const std::shared_ptr<arrow::Schema>& schema = nullptr) const;
 
  private:
   std::shared_ptr<arrow::fs::FileSystem> arrow_fs_;
