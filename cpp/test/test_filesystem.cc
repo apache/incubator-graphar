@@ -174,6 +174,25 @@ TEST_CASE("TestPathToDirectory") {
   }
 }
 
+TEST_CASE("TestReadFileOfUnsupportedType") {
+  auto mock_fs = std::make_shared<arrow::fs::internal::MockFileSystem>(
+      arrow::fs::TimePoint(arrow::fs::TimePoint::duration(0)));
+  FileSystem fs(mock_fs);
+  const std::string path = "dir/chunk0";
+  REQUIRE(fs.WriteTableToFile(MakeTable(), FileType::PARQUET, path,
+                              WriterOptions::DefaultWriterOption())
+              .ok());
+
+  auto result = fs.ReadFileToTable(path, FileType::ORC);
+
+  REQUIRE(result.has_error());
+#ifndef ARROW_ORC
+  REQUIRE(result.status().IsInvalid());
+  REQUIRE(result.status().message().find("orc is not supported") !=
+          std::string::npos);
+#endif
+}
+
 TEST_CASE("TestReadParquetColumnsByName") {
   auto mock_fs = std::make_shared<arrow::fs::internal::MockFileSystem>(
       arrow::fs::TimePoint(arrow::fs::TimePoint::duration(0)));

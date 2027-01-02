@@ -164,6 +164,11 @@ Result<std::shared_ptr<arrow::Table>> FileSystem::ReadFileToTable(
     const util::FilterOptions& options) const noexcept {
   GAR_RETURN_NOT_OK(EnsureDatasetInitialized());
   std::shared_ptr<ds::FileFormat> format = GetFileFormat(file_type);
+  if (format == nullptr) {
+    return Status::Invalid("Cannot read ", path, ": file type ",
+                           FileTypeToString(file_type),
+                           " is not supported by this build of GraphAr.");
+  }
   GAR_RETURN_ON_ARROW_ERROR_AND_ASSIGN(
       auto factory, arrow::dataset::FileSystemDatasetFactory::Make(
                         arrow_fs_, {path}, format,
