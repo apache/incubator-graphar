@@ -1659,7 +1659,10 @@ namespace Yaml
             size_t newLineOffset = valueStart;
             if(newLineOffset == std::string::npos)
             {
-                if(it != m_Lines.end() && (*it)->Offset > pLine->Offset)
+                // A block sequence may start at the same column as its map key.
+                if(it != m_Lines.end() &&
+                   ((*it)->Offset > pLine->Offset ||
+                    ((*it)->Offset == pLine->Offset && IsSequenceStart((*it)->Data))))
                 {
                     return true;
                 }
@@ -1770,7 +1773,8 @@ namespace Yaml
         * @breif Process sequence node.
         *
         */
-        void ParseSequence(Node & node, std::list<ReaderLine *>::iterator & it)
+        void ParseSequence(Node & node, std::list<ReaderLine *>::iterator & it,
+                           bool indentless = false)
         {
             ReaderLine * pNextLine = nullptr;
             while(it != m_Lines.end())
@@ -1812,6 +1816,11 @@ namespace Yaml
                 {
                     throw ParsingException(ExceptionMessage(g_ErrorIncorrectOffset, *pNextLine));
                 }
+                // A sibling key ends an indentless sequence in the parent map.
+                if(indentless && pNextLine->Type == Node::MapType)
+                {
+                    break;
+                }
                 if(pNextLine->Type != Node::SequenceType)
                 {
                     throw InternalException(ExceptionMessage(g_ErrorDiffEntryNotAllowed, *pNextLine));
@@ -1844,7 +1853,7 @@ namespace Yaml
                 switch(valueType)
                 {
                 case Node::SequenceType:
-                    ParseSequence(childNode, it);
+                    ParseSequence(childNode, it, (*it)->Offset == pLine->Offset);
                     break;
                 case Node::MapType:
                     ParseMap(childNode, it);
@@ -2655,7 +2664,6 @@ namespace Yaml
                 return false;
             }
             token = input[0];
-            searchPos = 1;
         }
 
         while(searchPos != std::string::npos && searchPos < input.size() - 1)
