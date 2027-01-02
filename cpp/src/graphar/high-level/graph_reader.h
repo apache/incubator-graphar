@@ -370,6 +370,9 @@ class VerticesCollection {
       // filtered_ids_ is ascending; locate the index of the id value.
       auto it =
           std::lower_bound(filtered_ids_.begin(), filtered_ids_.end(), id);
+      if (it == filtered_ids_.end() || *it != id) {
+        return end();
+      }
       IdType index =
           static_cast<IdType>(std::distance(filtered_ids_.begin(), it));
       return VertexIter(vertex_info_, prefix_, index, labels_, is_filtered_,
